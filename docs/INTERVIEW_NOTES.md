@@ -1,0 +1,60 @@
+# Interview notes
+
+Short answers to the questions a hiring manager is likely to ask, with where to point in the code.
+
+## Engineering
+
+Why three Weibull methods? MLE fits the histogram, but energy goes with v^3, so the WAsP fit, which preserves the mean
+cube exactly, is the one to trust for yield. Moments is a quick check. In monsoon climates a single Weibull fits badly
+(two seasons), so AEP comes from the time series and Weibull AEP is only a cross-check. weibull.py, test_weibull.py.
+
+Why a diurnal shear profile rather than one alpha? Night-time stable boundary layers give alpha around 0.27 on the
+sample site, daytime around 0.12. One alpha moves energy between day and night, and with a power curve that is not
+linear that biases AEP. shear.extrapolate_hourly_alpha.
+
+Why MoMM and calendar-weighted AEP? A 15-month campaign has Oct-Dec twice; a plain mean overweights the low-wind
+months. Weighting each calendar month by its days removes that. resource.long_term_mean_of_monthly_means,
+aep.gross_aep_calendar_weighted.
+
+Why variance ratio and not linear regression for MCP? Least squares regresses toward the mean, shrinking the predicted
+variance, which under-predicts high winds and energy. Variance ratio keeps the site variance. longterm.py.
+
+IEC vs WindPRO density correction? IEC scales speed with (rho/rho0)^(1/3) everywhere. WindPRO's exponent rises to 2/3
+above 12.5 m/s so the curve is not over-corrected near rated. Validated exactly against windpowerlib.
+
+Why multiplicative losses? Each loss acts on the energy left after the previous one: 10 % and 10 % is 19 %.
+
+Why is the 10-year P90 higher than the 1-year P90? Inter-annual variability averages out over years, sigma_IAV/sqrt(N).
+
+What does energy sensitivity mean? Percent energy change per percent wind speed change (about 1.2-2 here). It converts a
+2 % anemometer uncertainty into an energy uncertainty.
+
+## AI and ML
+
+Why hybrid rules plus IsolationForest for anomalies? Rules are exact and explainable for faults you can define (zero
+output with wind, flat plateau). The ML score catches what you did not define. Precision and recall are measured on
+labelled synthetic data; on real SCADA the labels would come from the turbine status log.
+
+Why is underperformance recall high but precision lower? A -12 % pitch fault sits inside the scatter of single 10-min
+points, so detection relies on the 1-day rolling median; on fault days some healthy records get swept in. Event-level
+scoring would rate it higher.
+
+Why evaluate gap filling on blocks? Real gaps are blocks, and 10-min data is strongly autocorrelated, so random single
+holes flatter every method.
+
+How do you stop the LLM inventing numbers? It never computes: tools return values in every unit it may quote, the
+system prompt forbids arithmetic, and guardrail.check compares every number in the answer with the tool results at
+the precision it is written with. Failing narratives are regenerated once; failing chat answers are flagged in the UI.
+
+Why a manual tool loop? The tools run in-process on the dashboard's data, and the loop is where the trace and the
+guardrail live, so every answer is auditable.
+
+## Resume entry
+
+WindScope, wind resource and energy yield assessment platform (Python, Streamlit, scikit-learn, Claude API).
+- Built a WRA/EYA engine (QC, Weibull, diurnal shear, density, variance-ratio MCP, losses, P50/P90) validated
+  against windpowerlib, 48 automated tests and CI.
+- Added SCADA power curve anomaly detection (IsolationForest plus physics rules) with lost-energy attribution,
+  92 % recall on labelled faults.
+- Built an LLM analyst assistant that only calls tested functions, with a numeric guardrail that rejects any
+  number not produced by the engine.
