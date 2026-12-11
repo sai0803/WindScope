@@ -88,3 +88,48 @@ The language model never calculates. It chooses which tested function to call an
 result. Every number in its final answer and in the generated report narrative is checked against the numbers the tools
 returned: a number passes if it equals a tool value at the precision it is written with. Answers with unverified
 numbers are flagged in the interface and the narrative is regenerated once with the offending numbers listed.
+
+## Reading a SymphoniePRO export
+The NRG SymphoniePRO txt export carries the site properties and a sensor history in its header: channel, sensor type,
+height, boom bearing, scale factor and offset. WindScope reads these and names each column by kind and height
+(WS_120_NNW, WD_118, T_115, P_119). Two anemometers at one height keep their boom direction in the name.
+
+## Dead-sensor (offset) check
+A disconnected analog sensor does not read zero, it reads its calibration offset. An anemometer reading exactly its
+offset is flagged only when another anemometer reads above 2 m/s at the same time, so genuine calms are kept.
+Temperature, pressure and humidity readings equal to the offset are flagged directly.
+
+## Mast-shadow boom merge
+With two booms at one height, each boom is in the mast shadow when the wind comes from within 30 degrees of the
+direction opposite its boom. The merged series uses the upwind boom in its partner's shadow sector, the mean of both
+elsewhere, and the surviving boom when the other failed QC. The source of every record is kept.
+
+## QC log
+Every flag is turned into contiguous periods (channel, check, start, end, records, hours) so the log can go into the
+report appendix as it is.
+
+## Reference data screening
+ERA5 at 100 m is fetched for the grid nodes around the mast. Mast data is converted from the logger time zone to UTC,
+and the hourly correlation is computed at lags of -6 to +6 hours. A best lag that is not zero almost always means a
+time-zone mismatch, not physics. Hourly, daily and monthly r2 and the site-to-reference ratio are reported per node.
+
+## WindPRO exports
+The time series export is tab separated with blanks for missing values, which WindPRO's meteo object imports directly.
+The WAsP .tab file holds the sector-wise frequency table (12 sectors, 1 m/s bins, per mille).
+
+## EYA cascade
+Gross and wake loss per WTG come from the WindPRO PARK result (gross = result / efficiency). Other losses combine
+multiplicatively: D = product of (1 - loss_i). Array loss = 1 - (1 - wake) D. Net P50 = gross (1 - array loss).
+PLF = net / (rated MW x 8766 h). With total uncertainty sigma in % of energy, P_x = NORMINV(1 - x, P50, sigma P50),
+so P90 = P50 (1 - 1.2816 sigma). The Excel appendix writes these as live formulas so a reviewer can trace each cell.
+
+## Layout and result QA
+Spacing is checked with an ellipse, 7 rotor diameters along the prevailing wind axis and 5 across. Wake loss outliers
+use a robust z-score above 3.5; gross yield is regressed on free wind speed and residuals above 4 robust sigma are
+flagged. Duplicate labels, missing values, hub heights that differ from the stated one, gross capacity factors outside
+15 to 60 % and a capacity basis that differs from the power curve's maximum are also reported.
+
+## Workbook checker
+For an existing appendix the checker compares the WTG labels of the AEP table and the P table row by row, looks for
+hard-coded capacity x hours constants in formulas, checks that every formula range over the WTG table covers all its
+rows, and reports the uncertainty input. These are the faults that survive copy-paste between projects.

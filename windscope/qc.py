@@ -24,6 +24,7 @@ class QCConfig:
     flatline_ws_min: float = 0.5         # ignore true calms
     spike_sigma: float = 6.0             # robust z-score on first difference
     max_shear_jump: float = 5.0          # m/s, |WS_top - WS_lower| (vertical consistency)
+    offset_others_min: float = 2.0       # m/s on another anemometer for an offset reading to count as a dead sensor
     disabled: dict = field(default_factory=dict)  # {column: [(start, end), ...]} manual exclusions
 
 
@@ -57,22 +58,58 @@ def flag_spike(s: pd.Series, sigma: float) -> pd.Series:
     return (d_prev.abs() > lim) & (d_next.abs() > lim) & (np.sign(d_prev) == np.sign(d_next))
 
 
+def flag_offset(s: pd.Series, offset: float, tol: float = 1e-3, sd: pd.Series | None = None) -> pd.Series:
+    """Sensor with no signal: the logger writes slope*0 + offset, so the value equals the calibration offset.
+
+    For an anemometer that means zero pulses in the interval; for an analog sensor
+    (temperature, pressure) a dead or disconnected sensor. Common at the end of a
+    campaign or after lightning, and easy to miss because the value looks plausible.
+    """
+    hit = (s - offset).abs() <= tol
+    if sd is not None:
+        hit &= sd.fillna(0) <= tol
+    return hit
+
+
 def flag_vertical(lower: pd.Series, upper: pd.Series, max_jump: float) -> pd.Series:
     """Two anemometers on one mast should not disagree by more than max_jump."""
     return (upper - lower).abs() > max_jump
 
 
-def run_qc(df: pd.DataFrame, cfg: QCConfig | None = None) -> pd.DataFrame:
-    """Return a frame of boolean flags with columns '<channel>|<check>'."""
+def run_qc(df: pd.DataFrame, cfg: QCConfig | None = None, sensors: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Return a frame of boolean flags with columns '<channel>|<check>'.
+
+    sensors: optional sensor table (column, offset) from the logger header, enables the
+    'reads calibration offset' check.
+    """
     cfg = cfg or QCConfig()
     flags = {}
+    if sensors is not None and "offset" in sensors:
+        ws_cols = [c for c in sensors.dropna(subset=["column"])["column"] if str(c).startswith("WS_") and c in df]
+        for _, row in sensors.dropna(subset=["column", "offset"]).iterrows():
+            col = row["column"]
+            if col not in df:
+                continue
+            if str(col).startswith("WS_"):
+                hit = flag_offset(df[col], float(row["offset"]), sd=df.get(col + "_SD"))
+                # a real calm reads the offset on every anemometer; a dead one reads it while the others turn
+                others = df[[c for c in ws_cols if c != col]].max(axis=1)
+                flags[f"{col}|offset"] = hit & (others > cfg.offset_others_min)
+            elif str(col).startswith(("T_", "P_", "RH_")):
+                flags[f"{col}|offset"] = flag_offset(df[col], float(row["offset"]))
     for col in df.columns:
         s = df[col]
         flags[f"{col}|missing"] = s.isna()
         if col.startswith("WS_") and not col.endswith("_SD"):
             flags[f"{col}|range"] = flag_range(s, *cfg.ws_range)
             flags[f"{col}|flatline"] = flag_flatline(s, cfg.flatline_n, cfg.flatline_ws_min)
-            flags[f"{col}|spike"] = flag_spike(s, cfg.spike_sigma)
+            spike = flag_spike(s, cfg.spike_sigma)
+            others = [c for c in df.columns if c.startswith("WS_") and not c.endswith("_SD") and c != col]
+            if others:
+                # a gust shows on every anemometer; keep the spike only if this sensor disagrees with the mast
+                ref = df[others].median(axis=1)
+                spike &= ((s - ref).abs() > np.maximum(2.0, 0.25 * ref)) | ref.isna()
+            flags[f"{col}|spike"] = spike
         elif col.startswith("WD_"):
             flags[f"{col}|range"] = flag_range(s, *cfg.wd_range)
             flags[f"{col}|flatline"] = flag_flatline(s, cfg.flatline_n * 3)
@@ -125,3 +162,23 @@ def flag_summary(flags: pd.DataFrame) -> pd.DataFrame:
     s = flags.sum()
     idx = pd.MultiIndex.from_tuples([tuple(c.split("|")) for c in s.index], names=["channel", "check"])
     return pd.Series(s.values, index=idx).unstack(fill_value=0)
+
+
+def flag_log(flags: pd.DataFrame, min_records: int = 1) -> pd.DataFrame:
+    """Contiguous flagged periods per channel and check: the QC log that goes in the report annex."""
+    rows = []
+    step = flags.index.to_series().diff().mode().iloc[0]
+    for col in flags.columns:
+        if col.endswith("|missing"):
+            continue
+        f = flags[col]
+        if not f.any():
+            continue
+        run = (f != f.shift()).cumsum()
+        for _, g in f[f].groupby(run[f]):
+            if len(g) >= min_records:
+                ch, check = col.split("|")
+                rows.append({"channel": ch, "check": check, "start": g.index[0], "end": g.index[-1] + step,
+                             "records": len(g), "hours": len(g) * step / pd.Timedelta("1h")})
+    out = pd.DataFrame(rows, columns=["channel", "check", "start", "end", "records", "hours"])
+    return out.sort_values(["start", "channel"]).reset_index(drop=True)

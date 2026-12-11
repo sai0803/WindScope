@@ -43,16 +43,44 @@ def facts_from_summary(summary: dict, extra: dict | None = None) -> dict:
     return f
 
 
-def generate(summary: dict, client=None, model: str = MODEL, extra: dict | None = None) -> Narrative:
+EYA_PROMPT = """Draft three sections of an energy yield assessment report from the facts below:
+1. Executive summary (about 120 words)
+2. Energy yield results (about 120 words; overall and by phase if phases are given)
+3. Losses and uncertainty (about 100 words; list each loss category with its value)
+
+Rules:
+- Plain prose under the three headings, no bullet points, no tables.
+- Use only numbers that appear in the facts, copied exactly or rounded to fewer decimals. Do not add, subtract,
+  multiply, convert units or compute percentages yourself. If a number you would like is not in the facts, leave it out.
+- Mention QA findings only as given in the facts.
+- Tone: an independent engineer's report, factual and cautious. The gross and wake values come from WindPRO;
+  say so once.
+
+Facts (JSON):
+{facts}"""
+
+
+def round_facts(obj, nd: int = 3):
+    if isinstance(obj, float):
+        return round(obj, nd if abs(obj) < 100 else 1)
+    if isinstance(obj, dict):
+        return {k: round_facts(v, nd) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [round_facts(v, nd) for v in obj]
+    return obj
+
+
+def generate(summary: dict, client=None, model: str = MODEL, extra: dict | None = None,
+             prompt: str = PROMPT, facts: dict | None = None) -> Narrative:
     if client is None:
         import anthropic
         client = anthropic.Anthropic()
-    facts = facts_from_summary(summary, extra)
+    facts = facts if facts is not None else facts_from_summary(summary, extra)
     allowed = guardrail.collect_values(facts)
-    messages = [{"role": "user", "content": PROMPT.format(facts=json.dumps(facts, indent=1))}]
+    messages = [{"role": "user", "content": prompt.format(facts=json.dumps(facts, indent=1, default=str))}]
     text, bad = "", []
     for attempt in (1, 2):
-        resp = client.beta.messages.create(model=model, max_tokens=4000, messages=messages,
+        resp = client.beta.messages.create(model=model, max_tokens=8000, messages=messages,
                                            output_config={"effort": "medium"},
                                            betas=["server-side-fallback-2026-07-01"], fallbacks="default")
         if resp.stop_reason == "refusal":

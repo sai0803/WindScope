@@ -49,12 +49,29 @@ the precision it is written with. Failing narratives are regenerated once; faili
 Why a manual tool loop? The tools run in-process on the dashboard's data, and the loop is where the trace and the
 guardrail live, so every answer is auditable.
 
+## V2: the copilot around WindPRO
+
+Why not build a flow model? WindPRO and WAsP are validated and accepted by lenders; a new model would not be. The time
+goes into the steps around them: cleaning mast exports, preparing WindPRO inputs, and turning PARK results into the
+EYA appendix and report. That is what WindScope automates.
+
+Why the offset check? A dead anemometer reads its calibration offset, which passes range and spike checks. Requiring
+another anemometer above 2 m/s separates a dead sensor from a real calm.
+
+Why a workbook checker? Appendices are copied between projects. A sorted AEP table next to an unsorted P table, or a
+capacity constant left from the last turbine, gives wrong P90s per WTG without any error. The checker finds both.
+
+Where is the AI in V2? It drafts the executive summary, results and loss/uncertainty sections from the computed tables.
+Every number in the draft is checked against those tables by the same guardrail as V1.
+
 ## Resume entry
 
 WindScope, wind resource and energy yield assessment platform (Python, Streamlit, scikit-learn, Claude API).
 - Built a WRA/EYA engine (QC, Weibull, diurnal shear, density, variance-ratio MCP, losses, P50/P90) validated
-  against windpowerlib, 48 automated tests and CI.
+  against windpowerlib, automated tests and CI.
 - Added SCADA power curve anomaly detection (IsolationForest plus physics rules) with lost-energy attribution,
   92 % recall on labelled faults.
+- Built an EYA copilot around WindPRO: SymphoniePRO ingest and QC with dead-sensor and mast-shadow handling,
+  ERA5 screening, WindPRO exports, and PARK results to a formula-driven Excel appendix with automated QA.
 - Built an LLM analyst assistant that only calls tested functions, with a numeric guardrail that rejects any
   number not produced by the engine.

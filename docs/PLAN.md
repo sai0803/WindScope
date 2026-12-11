@@ -11,6 +11,10 @@ only calls tested functions; every number shown to the user comes from code, nev
 4. AI analytics layer (below)                               done (4e as keyword retrieval)
 5. Tests, methodology docs                                  done; deploy + push pending GitHub repo
 
+6. V2: EYA copilot around WindPRO                            done
+   mast ingest and QC -> WindPRO exports; WindPRO results -> Excel appendix, QA, AI draft text;
+   checker for existing appendices
+
 ## AI analytics layer (phase 4)
 
 Chosen because each one maps to a real pain point in WRA/EYA work, so it is defensible in an interview.

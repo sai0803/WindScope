@@ -1,0 +1,150 @@
+"""Workflow 2: WindPRO per-WTG results -> losses, uncertainty, P-values, QA, Excel appendix, draft text."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+from windscope.eya import park, cascade, excel, qa
+from windscope.ai import narrative
+from app import charts
+from app.ai_tab import _api_key
+
+DATA = Path(__file__).resolve().parents[1] / "data"
+
+
+@st.cache_data
+def _read(upload, pattern):
+    return park.read(upload if upload is not None else DATA / "sample_park_result.txt", pattern)
+
+
+def _layout_map(d: pd.DataFrame, findings: pd.DataFrame) -> go.Figure:
+    x, y = qa.local_xy(d)
+    flagged = set()
+    for it in findings["item"]:
+        flagged |= set(str(it).split(" / "))
+    fig = go.Figure(go.Scattergl(
+        x=x, y=y, mode="markers", text=d["label"],
+        marker=dict(size=9, color=d["wake_pct"], colorscale=[[0, "#cce3fd"], [1, "#1757ac"]],
+                    colorbar=dict(title="wake %"),
+                    line=dict(width=[2 if l in flagged else 0 for l in d["label"]], color=charts.STATUS["critical"])),
+        hovertemplate="%{text}<br>wake %{marker.color:.2f} %<extra></extra>"))
+    fig.update_yaxes(scaleanchor="x", title="northing (m)")
+    fig.update_xaxes(title="easting (m)")
+    fig.update_layout(hovermode="closest")
+    return charts.style(fig, "Layout coloured by wake loss (red ring: QA finding)", height=520, legend=False)
+
+
+def render():
+    with st.sidebar:
+        st.subheader("WindPRO results to EYA")
+        up = st.file_uploader("PARK result export (.txt/.csv/.xlsx)", type=["txt", "csv", "xlsx"],
+                              help="WindPRO PARK 'Result to file', or any table with label, gross and wake (or Result and Efficiency).")
+        pattern = st.text_input("Phase pattern in labels (regex)", r"_P(\d+)_")
+        site = st.text_input("Site name", "Demo site")
+        turbine = st.text_input("Turbine model", "Generic 5.0 MW")
+        rated = st.number_input("Capacity basis per WTG (MW)", 0.5, 20.0, 5.0, 0.1)
+        rotor = st.number_input("Rotor diameter (m)", 50.0, 300.0, 170.0)
+        hub = st.number_input("Hub height (m)", 50.0, 250.0, 140.0)
+        rho = st.number_input("Site air density (kg/m3)", 1.0, 1.3, 1.140, 0.001, format="%.3f")
+        pc_up = st.file_uploader("Power curve CSV (optional: ws, power, ct)", type="csv")
+    try:
+        d0 = _read(up, pattern)
+    except Exception as e:
+        st.error(f"Could not read the results file: {e}")
+        return
+    if up is None:
+        st.caption("Showing a synthetic 48-WTG PARK export. Upload your own in the sidebar.")
+
+    c = st.columns([1, 1, 1])
+    with c[0]:
+        st.write("Losses (%)")
+        loss_df = st.data_editor(pd.DataFrame({"loss": list(cascade.DEFAULT_LOSSES), "pct": list(cascade.DEFAULT_LOSSES.values())}),
+                                 num_rows="dynamic", width="stretch", key="losses")
+    with c[1]:
+        mode = st.radio("Uncertainty", ["Single total", "Components (RSS)"])
+        if mode == "Single total":
+            unc, comps = st.number_input("Total uncertainty (%)", 0.0, 40.0, 10.0, 0.5), None
+        else:
+            comp_df = st.data_editor(pd.DataFrame({"component": ["measurement", "long-term", "vertical extrapolation",
+                                                                 "flow model", "power curve", "losses", "inter-annual"],
+                                                   "pct": [2.5, 3.0, 2.0, 4.0, 3.0, 2.0, 6.0]}),
+                                     num_rows="dynamic", width="stretch", key="unc")
+            unc, comps = None, dict(zip(comp_df["component"], comp_df["pct"]))
+    with c[2]:
+        axis = st.number_input("Prevailing wind axis (deg)", 0.0, 360.0, 255.0)
+        along = st.number_input("Spacing along axis (D)", 1.0, 15.0, 7.0)
+        cross = st.number_input("Spacing across axis (D)", 1.0, 15.0, 5.0)
+
+    losses = {str(k): float(v) for k, v in zip(loss_df["loss"], loss_df["pct"]) if pd.notna(k) and pd.notna(v)}
+    inp = cascade.EYAInputs(site_name=site, turbine=turbine, rated_mw=rated, hub_height=hub, air_density=rho,
+                            losses_pct=losses, uncertainty_pct=unc, uncertainty_components_pct=comps)
+    d = cascade.per_wtg(d0, inp)
+    phases = cascade.by_phase(d, inp)
+    S = phases["All"]
+    pc = None
+    pc_max = None
+    if pc_up is not None:
+        pc = pd.read_csv(pc_up)
+        pmax = pc.iloc[:, 1].max()
+        pc_max = pmax / 1000 if pmax > 100 else pmax
+    findings = qa.check_layout(d, rotor_d=rotor, wind_axis_deg=axis, along_d=along, cross_d=cross, hub_height=hub,
+                               rated_mw=rated, power_curve_max_mw=pc_max)
+
+    k = st.columns(3)
+    k[0].metric("WTGs", f"{S['n_wtg']}")
+    k[1].metric("Capacity (MW)", f"{S['capacity_mw']:,.1f}")
+    k[2].metric("Gross (GWh/yr)", f"{S['gross_gwh']:,.1f}")
+    k = st.columns(3)
+    k[0].metric("Net P50 (GWh/yr)", f"{S['net_gwh']:,.1f}")
+    k[1].metric("P90 (GWh/yr)", f"{S['p90_gwh']:,.1f}")
+    k[2].metric("PLF P50 (%)", f"{S['plf_pct']:.2f}")
+
+    t = st.tabs(["Summary", "Per WTG", "QA checks", "Draft text", "Download"])
+    with t[0]:
+        ph = pd.DataFrame(phases).T[["n_wtg", "capacity_mw", "mean_free_ws", "mean_wake_pct", "total_loss_pct",
+                                     "gross_gwh", "net_gwh", "plf_pct", "p75_gwh", "p90_gwh", "p75_plf_pct", "p90_plf_pct"]]
+        st.dataframe(ph.astype(float).round(2), width="stretch")
+        wf = [("Gross", S["gross_gwh"] * 1e3), ("wake", -S["gross_gwh"] * 1e3 * S["mean_wake_pct"] / 100)]
+        e = S["gross_gwh"] * 1e3 * (1 - S["mean_wake_pct"] / 100)
+        for name, v in losses.items():
+            wf.append((name, -e * v / 100))
+            e *= 1 - v / 100
+        wf.append(("Net", S["net_gwh"] * 1e3))
+        a, b = st.columns(2)
+        a.plotly_chart(charts.waterfall(wf, "Gross to net (wake shown at park average)"), width="stretch")
+        b.plotly_chart(charts.exceedance({"P50": S["p50_gwh"] * 1e3, "P75": S["p75_gwh"] * 1e3, "P90": S["p90_gwh"] * 1e3,
+                                          "sigma_%": S["uncertainty_pct"]}, "Exceedance"), width="stretch")
+    with t[1]:
+        show = ["label", "phase", "easting", "northing", "free_ws", "gross_mwh", "wake_pct", "array_loss_pct", "net_mwh",
+                "plf_pct", "p50_gwh", "p75_gwh", "p90_gwh", "elevation"]
+        st.dataframe(d[[c for c in show if c in d]].round(3), width="stretch", height=420)
+    with t[2]:
+        st.plotly_chart(_layout_map(d, findings[findings["severity"] != "info"]), width="stretch")
+        st.dataframe(findings, width="stretch")
+    with t[3]:
+        facts = narrative.round_facts({"overall": S, "phases": {k: v for k, v in phases.items() if k != "All"},
+                                       "losses_pct": losses, "qa_findings": findings[findings["severity"] != "info"][["check", "item"]].to_dict("records")[:15]})
+        with st.expander("Facts given to the model"):
+            st.json(facts)
+        if not _api_key():
+            st.info("Set ANTHROPIC_API_KEY to draft the text.")
+        elif st.button("Draft report sections"):
+            with st.spinner("Writing"):
+                st.session_state.eya_text = narrative.generate({}, prompt=narrative.EYA_PROMPT, facts=facts)
+        n = st.session_state.get("eya_text")
+        if n:
+            if n.unverified_numbers:
+                st.warning(f"Unverified numbers after {n.attempts} attempts: {', '.join(n.unverified_numbers)}")
+            else:
+                st.success(f"All numbers verified against the results (attempt {n.attempts}).")
+            st.markdown(n.text)
+    with t[4]:
+        n = st.session_state.get("eya_text")
+        st.download_button("EYA appendix (.xlsx, live formulas, phase sheets, QA, draft text)",
+                           excel.build(d, inp, qa=findings, narrative=n.text if n else "", power_curve=pc),
+                           file_name=f"{site.replace(' ', '_')}_EYA_appendix.xlsx")
+        st.caption("Every cell is a formula over the WindPRO inputs, as in the hand-built appendix, so it can be audited "
+                   "and edited in Excel. The P-table labels are formulas too, so they cannot drift from the AEP rows.")
