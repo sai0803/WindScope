@@ -1,4 +1,4 @@
-"""Tool-calling analyst assistant on the Claude API (manual agentic loop).
+"""Tool-calling analyst assistant (manual agentic loop) on Groq or the Claude API, see llm.py.
 
 A manual loop rather than a managed agent because the tools run in-process on
 the dataframes the dashboard already holds, and because the loop is where the
@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass, field
 
 from .tools import TOOL_SPECS, ToolContext
-from . import guardrail
+from . import guardrail, llm
 
 MODEL = "claude-opus-5-5"
 
@@ -37,8 +37,10 @@ class Turn:
 class Assistant:
     def __init__(self, ctx: ToolContext, client=None, model: str = MODEL, max_steps: int = 8):
         if client is None:
-            import anthropic
-            client = anthropic.Anthropic()
+            cfg = llm.from_settings()
+            if cfg is None:
+                raise RuntimeError("No LLM key set: GROQ_API_KEY (free) or ANTHROPIC_API_KEY")
+            client, _, model = cfg
         self.client, self.ctx, self.model, self.max_steps = client, ctx, model, max_steps
         self.messages: list = []
 

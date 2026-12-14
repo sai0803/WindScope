@@ -1,0 +1,77 @@
+# Run WindScope on a Mac (step by step)
+
+You need about 15 minutes. Nothing here costs money.
+
+## 1. Install Python (once)
+
+1. Open Terminal: press Cmd + Space, type Terminal, press Enter.
+2. Type `python3 --version` and press Enter.
+   - If it prints Python 3.10 or newer, go to step 2.
+   - Otherwise download the macOS installer from https://www.python.org/downloads/ , open it and click through.
+     Then close and reopen Terminal.
+
+## 2. Get the code
+
+Either unzip windscope_v2.zip into your Documents folder (double-click the zip), or clone it:
+
+    cd ~/Documents
+    git clone https://github.com/sai0803/WindScope.git windscope
+
+Then go into the folder:
+
+    cd ~/Documents/windscope
+
+## 3. Create a virtual environment and install packages (once)
+
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+
+The prompt now starts with (.venv). The install takes a few minutes.
+
+Optional check that everything works:
+
+    pytest -q
+
+## 4. Get a free Groq API key (once, for the AI features only)
+
+1. Go to https://console.groq.com and sign up with Google or email. No card is needed.
+2. Click API Keys in the left menu, then Create API Key. Give it a name such as windscope and click Submit.
+3. Copy the key (it starts with gsk_). It is shown only once.
+
+## 5. Put the key in place (once)
+
+In Terminal, inside the windscope folder:
+
+    cp .streamlit/secrets.toml.example .streamlit/secrets.toml
+    open -e .streamlit/secrets.toml
+
+TextEdit opens. Replace gsk_... with your key, keeping the quotes, then save (Cmd + S) and close.
+This file is git-ignored, so the key never goes to GitHub.
+
+## 6. Run the app
+
+    streamlit run streamlit_app.py
+
+Your browser opens http://localhost:8501. Pick a workflow in the left sidebar. Every page starts on the synthetic
+demo data; upload your own files in the sidebar. On your own laptop the files stay on your laptop.
+
+To stop the app press Ctrl + C in Terminal. Next time you only need:
+
+    cd ~/Documents/windscope
+    source .venv/bin/activate
+    streamlit run streamlit_app.py
+
+## 7. Put the key in Streamlit Cloud (for the public demo)
+
+1. Go to https://share.streamlit.io and open your WindScope app (or click Create app: repository sai0803/WindScope,
+   branch main, main file streamlit_app.py).
+2. Click the three dots next to the app, then Settings, then Secrets.
+3. Paste one line: `GROQ_API_KEY = "gsk_your_key"` and click Save. The app restarts with AI enabled.
+
+Never upload client files to the public app. Use your laptop for those.
+
+## Free-tier limits
+
+Groq's free tier allows a limited number of tokens per minute. If the assistant says the rate limit was reached,
+wait a minute and ask again. The app already waits and retries once or twice on its own.

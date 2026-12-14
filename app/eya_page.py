@@ -10,7 +10,7 @@ import streamlit as st
 from windscope.eya import park, cascade, excel, qa
 from windscope.ai import narrative
 from app import charts
-from app.ai_tab import _api_key
+from app.llm_config import HELP, caption, get_llm
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
@@ -129,11 +129,17 @@ def render():
                                        "losses_pct": losses, "qa_findings": findings[findings["severity"] != "info"][["check", "item"]].to_dict("records")[:15]})
         with st.expander("Facts given to the model"):
             st.json(facts)
-        if not _api_key():
-            st.info("Set ANTHROPIC_API_KEY to draft the text.")
+        llm_cfg = get_llm()
+        if not llm_cfg:
+            st.info(HELP)
         elif st.button("Draft report sections"):
+            caption(llm_cfg)
             with st.spinner("Writing"):
-                st.session_state.eya_text = narrative.generate({}, prompt=narrative.EYA_PROMPT, facts=facts)
+                try:
+                    st.session_state.eya_text = narrative.generate({}, client=llm_cfg[0], model=llm_cfg[2],
+                                                                   prompt=narrative.EYA_PROMPT, facts=facts)
+                except Exception as e:
+                    st.error(f"Draft error: {e}")
         n = st.session_state.get("eya_text")
         if n:
             if n.unverified_numbers:

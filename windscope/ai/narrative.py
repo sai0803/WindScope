@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from . import guardrail
+from . import guardrail, llm
 from .tools import present_summary
 
 MODEL = "claude-opus-5-5"
@@ -73,8 +73,10 @@ def round_facts(obj, nd: int = 3):
 def generate(summary: dict, client=None, model: str = MODEL, extra: dict | None = None,
              prompt: str = PROMPT, facts: dict | None = None) -> Narrative:
     if client is None:
-        import anthropic
-        client = anthropic.Anthropic()
+        cfg = llm.from_settings()
+        if cfg is None:
+            raise RuntimeError("No LLM key set: GROQ_API_KEY (free) or ANTHROPIC_API_KEY")
+        client, _, model = cfg
     facts = facts if facts is not None else facts_from_summary(summary, extra)
     allowed = guardrail.collect_values(facts)
     messages = [{"role": "user", "content": prompt.format(facts=json.dumps(facts, indent=1, default=str))}]

@@ -1,7 +1,6 @@
 """AI analytics tab: anomaly detection, gap filling evaluation, assistant, report narrative."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pandas as pd
@@ -11,6 +10,7 @@ from windscope.ai import anomaly, gapfill, narrative
 from windscope.ai.assistant import Assistant
 from windscope.ai.tools import ToolContext, present_summary
 from app import charts
+from app.llm_config import HELP, caption, get_llm
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
@@ -28,13 +28,6 @@ def _detect(df, rated, contamination):
 @st.cache_data
 def _gap_eval(clean, target, ref, ref_ws):
     return gapfill.evaluate(clean, target, ref, ref_ws)
-
-
-def _api_key() -> str | None:
-    try:
-        return st.secrets.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-    except Exception:
-        return os.environ.get("ANTHROPIC_API_KEY")
 
 
 def render(raw, cfg, ref, prep, res):
@@ -69,12 +62,14 @@ def render(raw, cfg, ref, prep, res):
     elif sec == "Assistant":
         st.write("Ask about this site. The assistant only calls tested WindScope functions; every number it quotes is "
                  "checked against the tool results.")
-        if not _api_key():
-            st.info("Set ANTHROPIC_API_KEY (environment or .streamlit/secrets.toml) to enable the assistant.")
+        llm_cfg = get_llm()
+        if not llm_cfg:
+            st.info(HELP)
             return
+        caption(llm_cfg)
         ctx = ToolContext(raw, cfg, ref, prep, res)
         if "assistant" not in st.session_state:
-            st.session_state.assistant = Assistant(ctx)
+            st.session_state.assistant = Assistant(ctx, client=llm_cfg[0], model=llm_cfg[2])
             st.session_state.chat = []
         st.session_state.assistant.ctx = ctx      # follow sidebar changes
         for role, msg, extra in st.session_state.chat:
@@ -103,11 +98,15 @@ def render(raw, cfg, ref, prep, res):
         facts = present_summary(res["summary"])
         with st.expander("Facts given to the model"):
             st.json(facts)
-        if not _api_key():
-            st.info("Set ANTHROPIC_API_KEY to generate the narrative.")
+        llm_cfg = get_llm()
+        if not llm_cfg:
+            st.info(HELP)
         elif st.button("Generate summary"):
             with st.spinner("Writing"):
-                st.session_state.narrative = narrative.generate(res["summary"])
+                try:
+                    st.session_state.narrative = narrative.generate(res["summary"], client=llm_cfg[0], model=llm_cfg[2])
+                except Exception as e:
+                    st.error(f"Narrative error: {e}")
         n = st.session_state.get("narrative")
         if n:
             if n.unverified_numbers:

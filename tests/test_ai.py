@@ -1,4 +1,4 @@
-"""AI layer tests with a fake Claude client, so they run offline and cost nothing.
+"""AI layer tests with a fake LLM client, so they run offline and cost nothing.
 
 They check the loop mechanics and the guardrail, not the model's prose.
 """
@@ -32,14 +32,6 @@ class FakeClient:
         return self.responses.pop(0)
 
 
-@pytest.fixture(scope="module")
-def ctx(root):
-    raw = io.load_csv(root / "data" / "sample_mast.csv")
-    ref = io.load_csv(root / "data" / "sample_reference.csv")
-    pc = pcm.load_curve(root / "data" / "power_curves" / "Generic_3.3MW_D140.csv", rotor_diameter=140)
-    cfg = pipeline.AssessmentConfig(curve=pc, hub_height=140, n_turbines=10)
-    prep = pipeline.prepare(raw)
-    return ToolContext(raw, cfg, ref, prep, pipeline.run(raw, cfg, ref, prepared=prep))
 
 
 def test_assistant_loop_and_guardrail(ctx):

@@ -33,8 +33,10 @@ call and explains the result; a numeric guardrail rejects any number in its text
     pytest -q
     streamlit run streamlit_app.py
 
-The assistant and report narrative need an Anthropic API key in ANTHROPIC_API_KEY or .streamlit/secrets.toml
-(see secrets.toml.example). Everything else runs without it.
+The assistant and the AI-drafted report text need an LLM key. The default is Groq's free tier (model
+openai/gpt-oss-120b): get a key at console.groq.com/keys and put GROQ_API_KEY in .streamlit/secrets.toml (see
+secrets.toml.example) or in the app's Secrets on Streamlit Cloud. Setting LLM_PROVIDER = "anthropic" with
+ANTHROPIC_API_KEY switches to Claude. Everything else runs without a key.
 
 ## What is inside
 
@@ -58,11 +60,13 @@ The assistant and report narrative need an Anthropic API key in ANTHROPIC_API_KE
     windscope/ai/anomaly.py    SCADA power curve anomalies: empirical curve, z-scores, IsolationForest, rules, lost energy
     windscope/ai/gapfill.py    gradient boosting gap filling with block hold-out evaluation vs ratio baseline
     windscope/ai/tools.py      the functions the assistant may call
-    windscope/ai/assistant.py  Claude tool-calling loop with numeric guardrail
+    windscope/ai/assistant.py  tool-calling loop with numeric guardrail
+    windscope/ai/llm.py        provider switch: Groq (free, default) or Anthropic, one request shape for both
     windscope/ai/narrative.py  report summary generation, checked and regenerated on failure
     windscope/ai/guardrail.py  number extraction and precision-aware matching
     streamlit_app.py, app/     dashboard, one page per workflow
     scripts/                   synthetic sample data generators
+    docs/RUN_LOCALLY.md        step-by-step setup on a Mac, free Groq key
     docs/METHODOLOGY.md        methods, one section per topic (also the assistant's retrieval corpus)
 
 ## Validation

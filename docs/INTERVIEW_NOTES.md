@@ -64,9 +64,13 @@ capacity constant left from the last turbine, gives wrong P90s per WTG without a
 Where is the AI in V2? It drafts the executive summary, results and loss/uncertainty sections from the computed tables.
 Every number in the draft is checked against those tables by the same guardrail as V1.
 
+Why is the LLM provider switchable? The tool loop and guardrail are written against one request shape. A small adapter
+(llm.py) translates it to Groq's OpenAI-compatible API, so the free tier works for the demo and Claude can be used for
+client work, with the same tests. Since the model never computes numbers, swapping it does not change any result.
+
 ## Resume entry
 
-WindScope, wind resource and energy yield assessment platform (Python, Streamlit, scikit-learn, Claude API).
+WindScope, wind resource and energy yield assessment platform (Python, Streamlit, scikit-learn, LLM tool calling via Groq / Claude API).
 - Built a WRA/EYA engine (QC, Weibull, diurnal shear, density, variance-ratio MCP, losses, P50/P90) validated
   against windpowerlib, automated tests and CI.
 - Added SCADA power curve anomaly detection (IsolationForest plus physics rules) with lost-energy attribution,
