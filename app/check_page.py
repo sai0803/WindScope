@@ -18,10 +18,10 @@ def render():
              "row they are computed from, duplicate labels, summary formulas whose ranges miss turbines, capacity and "
              "hours typed inside formulas (compared with the Power Curve sheet), and the uncertainty input used.")
     if up is None:
-        st.caption("Showing a synthetic appendix with two planted errors. Upload your own workbook in the sidebar; "
+        st.caption("Showing a synthetic appendix with three planted faults (mislabelled P table, a short formula range, a hard-coded capacity constant). Upload your own workbook in the sidebar; "
                    "it is read in memory and not stored.")
     f = qa.check_workbook(up if up is not None else DATA / "sample_appendix_flawed.xlsx")
     n_err = int((f["severity"] == "error").sum())
     n_warn = int((f["severity"] == "warning").sum())
-    (st.error if n_err else st.warning if n_warn else st.success)(f"{n_err} errors, {n_warn} warnings")
+    (st.error if n_err else st.warning if n_warn else st.success)(f"{n_err} error{'' if n_err == 1 else 's'}, {n_warn} warning{'' if n_warn == 1 else 's'}")
     st.dataframe(f, width="stretch")

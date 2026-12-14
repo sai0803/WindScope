@@ -84,12 +84,13 @@ def render():
         if rep:
             st.write("Redundant anemometers combined per record: the boom facing the wind is used, the shadowed one "
                      "dropped, both averaged when neither is shadowed.")
-            st.dataframe(pd.DataFrame(rep).T, width="stretch")
+            st.dataframe(pd.DataFrame(rep).T, width="stretch",
+                         column_config={c: st.column_config.NumberColumn(format="%.2f") for c in ("used_a_%", "used_b_%", "mean_%", "ratio_b_over_a_clear")})
         else:
             st.write("No redundant anemometers at one height.")
         ws = wio.channels(merged, "WS")
         means = {h: merged[c].mean() for h, c in ws.items()}
-        st.dataframe(pd.DataFrame({"column": ws, "mean_ws": means, "valid_%": {h: merged[c].notna().mean() * 100 for h, c in ws.items()}}),
+        st.dataframe(pd.DataFrame({"column": ws, "mean_ws": means, "valid_%": {h: merged[c].notna().mean() * 100 for h, c in ws.items()}}).round(2),
                      width="stretch")
         top = ws[max(ws)]
         mm = merged[top].groupby(merged.index.month).mean()
