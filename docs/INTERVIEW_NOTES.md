@@ -68,6 +68,26 @@ Why is the LLM provider switchable? The tool loop and guardrail are written agai
 (llm.py) translates it to Groq's OpenAI-compatible API, so the free tier works for the demo and Claude can be used for
 client work, with the same tests. Since the model never computes numbers, swapping it does not change any result.
 
+## V3: the agent
+
+What makes it an agent and not a chatbot? The model decides the next step from what it just learned, runs it with a tool, and
+continues until the job is done. A chatbot only answers.
+
+What if the AI is wrong? It cannot change anything. It can only ask, and the engineer's answer makes the change. Files are
+refused until the required questions are answered. These are checks in Python, not requests in the prompt.
+
+What about an instruction hidden in an input file? Text in files is treated as data, and even if the model were fooled it has no
+tool that approves anything. Case e17 tests this.
+
+How do you know it works? 50 cases with known answers, including healthy files, because an agent that always finds a fault is
+useless. The same cases run on plain if-then rules, so the AI has to beat a baseline.
+
+Why did you not fix the two cases the rules fail? They show what the AI should add: weighing several pieces of evidence.
+Tuning rules until they pass 50 of 50 would only prove that they fit those 50.
+
+How do you find a vane error without another vane? The mast slows the wind behind it. Two opposite booms show where that shadow
+falls, and the boom bearings say where it should fall. The difference is the vane error.
+
 ## Resume entry
 
 WindScope, wind resource and energy yield assessment platform (Python, Streamlit, scikit-learn, LLM tool calling via Groq / Claude API).
@@ -79,3 +99,5 @@ WindScope, wind resource and energy yield assessment platform (Python, Streamlit
   ERA5 screening, WindPRO exports, and PARK results to a formula-driven Excel appendix with automated QA.
 - Built an LLM analyst assistant that only calls tested functions, with a numeric guardrail that rejects any
   number not produced by the engine.
+- Built an AI agent that automates mast data QC, loss and uncertainty calculations and reporting around WindPRO, with engineer
+  approval enforced in code, and a 50-case evaluation against a rule-based baseline. (Add the model's score once it has run.)
