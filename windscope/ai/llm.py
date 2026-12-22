@@ -134,7 +134,8 @@ class GroqClient:
         if tools:
             payload["tools"] = to_openai_tools(tools)
             payload["tool_choice"] = "auto"
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        # Groq refuses Python's default client name (HTTP 403, code 1010), so the app gives its own
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json", "User-Agent": "WindScope/3.0"}
         return from_openai_response(self._post(GROQ_URL, payload, headers))
 
 
