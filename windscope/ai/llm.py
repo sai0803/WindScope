@@ -26,25 +26,34 @@ class LLMError(RuntimeError):
     pass
 
 
+class DailyLimit(LLMError):
+    """The free tier's daily allowance is used up; retrying soon will not help."""
+
+
 def _http_post(url: str, payload: dict, headers: dict, timeout: float = 120, retries: int = 2) -> dict:
-    """POST JSON. On a free-tier rate limit (429) wait as Groq asks (at most 30 s) and retry."""
+    """POST JSON. On a free-tier rate limit (429) wait as Groq asks (at most 60 s) and retry."""
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")[:500]
-        if e.code == 429 and retries > 0:
+        if e.code == 429:
             try:
                 wait = float(e.headers.get("retry-after", 10))
             except (TypeError, ValueError):
                 wait = 10.0
-            time.sleep(min(max(wait, 1.0), 30.0))
+            if wait > 120:                      # a per-minute limit clears in seconds, so this is the daily one
+                raise DailyLimit("Groq free-tier daily limit reached. Try again tomorrow.") from e
+        if e.code == 429 and retries > 0:
+            time.sleep(min(max(wait, 1.0), 60.0))
             return _http_post(url, payload, headers, timeout, retries - 1)
         if e.code == 429:
             raise LLMError("Groq free-tier rate limit reached. Wait a minute and try again.") from e
         if e.code == 401:
             raise LLMError("Groq rejected the API key. Check GROQ_API_KEY.") from e
+        if e.code == 400 and "tool_use_failed" in body and retries > 0:      # the model wrote a malformed tool call
+            return _http_post(url, payload, headers, timeout, retries - 1)
         raise LLMError(f"Groq HTTP {e.code}: {body}") from e
 
 
@@ -105,7 +114,9 @@ def from_openai_response(data: dict):
     stop = STOP.get(choice.get("finish_reason"), "end_turn")
     if content and content[-1].type == "tool_use":
         stop = "tool_use"
-    return NS(stop_reason=stop, content=content)
+    u = data.get("usage") or {}
+    usage = NS(input_tokens=u.get("prompt_tokens", 0), output_tokens=u.get("completion_tokens", 0))
+    return NS(stop_reason=stop, content=content, usage=usage)
 
 
 class GroqClient:
@@ -123,7 +134,8 @@ class GroqClient:
         if tools:
             payload["tools"] = to_openai_tools(tools)
             payload["tool_choice"] = "auto"
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        # Groq refuses Python's default client name (HTTP 403, code 1010), so the app gives its own
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json", "User-Agent": "WindScope/3.0"}
         return from_openai_response(self._post(GROQ_URL, payload, headers))
 
 

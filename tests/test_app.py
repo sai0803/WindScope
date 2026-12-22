@@ -3,7 +3,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 PAGES = ["1. Mast data to WindPRO", "2. WindPRO results to EYA", "3. Check an existing appendix",
-         "Resource and yield analysis"]
+         "Resource and yield analysis", "AI agent", "Agent scorecard"]
 
 
 @pytest.fixture(scope="module")
@@ -32,3 +32,23 @@ def test_v1_ai_modules_render(root):
     for opt in ["Power curve anomalies", "ML gap filling", "Assistant", "Report narrative"]:
         next(r for r in at.radio if r.label == "Module").set_value(opt).run()
         assert not at.exception, (opt, at.exception)
+
+
+@pytest.mark.parametrize("job,first_file", [("Mast file to WindPRO", "mast_clean_timeseries.txt"),
+                                            ("PARK results to EYA", "EYA_appendix.xlsx")])
+def test_agent_page_runs_to_files(root, monkeypatch, job, first_file):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    at = AppTest.from_file(str(root / "streamlit_app.py"), default_timeout=240)
+    at.run()
+    at.sidebar.radio[0].set_value("AI agent").run()
+    next(r for r in at.radio if r.label == "Job").set_value(job).run()
+    next(b for b in at.button if b.label == "Start").click().run()
+    assert at.session_state.agent.status == "waiting" and not at.session_state.agent.ws.files
+    for _ in range(12):
+        ask = [b for b in at.button if b.key and b.key.startswith("opt_") and not b.key.endswith("fix_first")]
+        if not ask:
+            break
+        ask[0].click().run()
+        assert not at.exception, at.exception
+    assert at.session_state.agent.status == "done" and first_file in at.session_state.agent.ws.files
