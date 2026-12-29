@@ -32,12 +32,33 @@ class AssessmentConfig:
     gap_fill: bool = False               # ML gap filling of the top anemometer before analysis
 
 
+def _momm(ws: pd.Series) -> float | None:
+    try:
+        return float(resource.long_term_mean_of_monthly_means(ws))
+    except ValueError:                    # fewer than 12 calendar months with enough data
+        return None
+
+
 def prepare(raw: pd.DataFrame, cfg_qc: qc.QCConfig | None = None) -> dict:
     """QC stage, cached separately in the app because it does not depend on the turbine."""
     raw = io.regularise(raw)
     flags = qc.run_qc(raw, cfg_qc)
     clean = qc.apply_flags(raw, flags)
     return {"raw": raw, "flags": flags, "clean": clean}
+
+
+def mast_frame(export, cfg_qc: qc.QCConfig | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """One column per height from any mast file. Two booms at a height are quality checked first, then combined."""
+    from .ingest import merge
+    raw, notes = io.regularise(export.data), []
+    if any(c.startswith("WS_") and not io.STD_PATTERN.match(c) for c in raw):
+        sensors = export.sensor_table()
+        clean = qc.apply_flags(raw, qc.run_qc(raw, cfg_qc, sensors=sensors))
+        merged, rep = merge.merge_redundant(clean, sensors)
+        new = [c for c in merged if c not in raw]
+        raw = raw.join(merged[new])
+        notes.append("Two anemometers at one height were quality checked and combined: " + ", ".join(rep) + ".")
+    return raw[[c for c in raw if io.STD_PATTERN.match(c)]], notes
 
 
 def run(raw: pd.DataFrame, cfg: AssessmentConfig, ref: pd.DataFrame | None = None, prepared: dict | None = None) -> dict:
@@ -65,8 +86,9 @@ def run(raw: pd.DataFrame, cfg: AssessmentConfig, ref: pd.DataFrame | None = Non
     v_hub = top if cfg.hub_height == h_top else shear.extrapolate_hourly_alpha(top, h_top, cfg.hub_height, a_hour)
 
     rho = None
-    t = io.channels(clean, "T")
-    pr = io.channels(clean, "P")
+    # a sensor that QC removed almost completely (dead from day one) must not decide the density
+    t = {h: c for h, c in io.channels(clean, "T").items() if clean[c].notna().mean() > 0.05}
+    pr = {h: c for h, c in io.channels(clean, "P").items() if clean[c].notna().mean() > 0.05}
     if t:
         ht = max(t)
         rho = density.hub_density(clean[t[ht]], ht, cfg.hub_height,
@@ -77,7 +99,11 @@ def run(raw: pd.DataFrame, cfg: AssessmentConfig, ref: pd.DataFrame | None = Non
     rho_use = rho if dm else None
 
     k, A = weibull.fit(v_hub, cfg.weibull_method)
-    g_meas = aep.gross_aep_calendar_weighted(v_hub, cfg.curve, rho_use, dm or "iec", cfg.n_turbines)
+    months = int(v_hub.dropna().index.month.nunique())
+    if months == 12:
+        g_meas = aep.gross_aep_calendar_weighted(v_hub, cfg.curve, rho_use, dm or "iec", cfg.n_turbines)
+    else:
+        g_meas = aep.gross_aep_timeseries(v_hub, cfg.curve, rho_use, dm or "iec", cfg.n_turbines)
     g_wb = aep.gross_aep_weibull(k, A, cfg.curve, cfg.n_turbines)
 
     out = {**p, "clean": clean, "filled_mask": filled_mask, "ws_channels": ws, "h_top": h_top, "means": means, "alpha": alpha, "alpha_hour": a_hour,
@@ -88,6 +114,10 @@ def run(raw: pd.DataFrame, cfg: AssessmentConfig, ref: pd.DataFrame | None = Non
     lt_info = None
     if cfg.use_longterm and ref is not None:
         c = longterm.concurrent(top, ref, cfg.ref_ws, cfg.ref_wd)
+        if len(c) < 24 * 30:
+            raise ValueError(f"the reference overlaps the mast record for only {len(c) / 24:.0f} days; at least 30 are needed. "
+                             f"Mast {top.index[0].date()} to {top.index[-1].date()}, "
+                             f"reference {ref.index[0].date()} to {ref.index[-1].date()}")
         fits = longterm.fit(c)
         lt_top = longterm.predict(ref, cfg.ref_ws, cfg.ref_wd, fits)
         lt_hub = shear.extrapolate_hourly_alpha(lt_top, h_top, cfg.hub_height, a_hour)
@@ -116,7 +146,7 @@ def run(raw: pd.DataFrame, cfg: AssessmentConfig, ref: pd.DataFrame | None = Non
         "recovery_top_%": float(rec.loc[ws[h_top], "clean_valid_%"]),
         "gap_filled_records": int(filled_mask.sum()) if filled_mask is not None else 0,
         "mean_ws_top_measured": float(top.mean()),
-        "mean_ws_top_momm": float(resource.long_term_mean_of_monthly_means(top)),
+        "mean_ws_top_momm": _momm(top),
         "mean_ws_hub_measured": float(v_hub.mean()),
         "mean_ws_hub_longterm": float(out["lt_hub"].mean()) if lt_info else None,
         "lt_factor": lt_info["lt_factor"] if lt_info else None,
@@ -131,4 +161,8 @@ def run(raw: pd.DataFrame, cfg: AssessmentConfig, ref: pd.DataFrame | None = Non
         "p50_mwh": p1["P50"], "p75_1y_mwh": p1["P75"], "p90_1y_mwh": p1["P90"],
         f"p90_{cfg.lifetime_years}y_mwh": pn["P90"], "energy_sensitivity": sens,
     }
+    if months < 12:
+        out["summary"]["season_note"] = (f"The record covers {months} of 12 calendar months, so "
+            + ("the seasons rest on the long-term reference." if lt_info else
+               "the annual energy is seasonally biased. Load a long-term reference before using it."))
     return out

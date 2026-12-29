@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import json
 import urllib.parse
-import urllib.request
 
 import numpy as np
 import pandas as pd
+
+from ..net import urlopen
 
 API = "https://archive-api.open-meteo.com/v1/archive"
 
@@ -30,7 +31,7 @@ def era5_grid_nodes(lat: float, lon: float, n: int = 4, step: float = 0.25) -> l
     return cands[:n]
 
 
-def fetch_open_meteo(lat: float, lon: float, start: str, end: str, opener=urllib.request.urlopen) -> pd.DataFrame:
+def fetch_open_meteo(lat: float, lon: float, start: str, end: str, opener=urlopen) -> pd.DataFrame:
     """Hourly ERA5 at one point, UTC. Columns WS_100, WD_100, T_2."""
     q = {"latitude": lat, "longitude": lon, "start_date": start, "end_date": end, "models": "era5",
          "hourly": "wind_speed_100m,wind_direction_100m,temperature_2m", "wind_speed_unit": "ms", "timezone": "GMT"}
@@ -45,19 +46,20 @@ def fetch_open_meteo(lat: float, lon: float, start: str, end: str, opener=urllib
 
 def to_utc(index: pd.DatetimeIndex, tz: str) -> pd.DatetimeIndex:
     """'UTC+5:30' style offset from the logger header to a naive UTC index."""
-    tz = (tz or "UTC").upper().replace("UTC", "").strip()
+    from .mast_file import tz_text
+    tz = tz_text(tz)
     if not tz:
         return index
-    sign = -1 if tz.startswith("-") else 1
-    hh, _, mm = tz.lstrip("+-").partition(":")
-    return index - sign * pd.Timedelta(hours=int(hh or 0), minutes=int(mm or 0))
+    sign = -1 if tz.startswith("UTC-") else 1
+    hh, _, mm = tz[4:].partition(":")
+    return index - sign * pd.Timedelta(hours=int(hh), minutes=int(mm))
 
 
 def screen(site_ws: pd.Series, refs: dict[str, pd.DataFrame], ref_ws: str = "WS_100",
            max_lag_h: int = 6, min_coverage: float = 0.8) -> pd.DataFrame:
     """Correlate a UTC site series with each reference. One row per reference."""
     step = site_ws.index.to_series().diff().mode().iloc[0]
-    per_h = int(pd.Timedelta("1h") / step)
+    per_h = max(1, int(pd.Timedelta("1h") / step))
     g = site_ws.resample("1h")
     hourly = g.mean().where(g.count() >= min_coverage * per_h)
     rows = {}
@@ -81,7 +83,8 @@ def screen(site_ws: pd.Series, refs: dict[str, pd.DataFrame], ref_ws: str = "WS_
             "ref_years": round((r.dropna().index[-1] - r.dropna().index[0]).days / 365.25, 1),
         }
     out = pd.DataFrame(rows).T
-    return out.sort_values("r2_daily", ascending=False) if "r2_daily" in out else out
+    out = out.reindex(columns=["concurrent_days", "r2_hourly", "r2_daily", "r2_monthly", "best_lag_h", "site_over_ref", "ref_years"])
+    return out.sort_values("r2_daily", ascending=False)
 
 
 def lag_warning(table: pd.DataFrame) -> list[str]:

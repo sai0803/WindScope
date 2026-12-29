@@ -7,21 +7,20 @@ import pandas as pd
 import streamlit as st
 
 from windscope import io, qc, resource, weibull, aep, scenarios, pipeline, powercurve as pcm
-from app import charts, ai_tab
+from windscope.ingest import reference
+from app import charts, ai_tab, uploads
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
 # ---------- cached loaders ----------
 @st.cache_data
 def load_mast(file) -> pd.DataFrame:
-    return io.load_csv(file if file is not None else DATA / "sample_mast.csv")
-
-
-@st.cache_data
-def load_ref(file) -> pd.DataFrame | None:
-    if file is None:
-        return io.load_csv(DATA / "sample_reference.csv")
     return io.load_csv(file)
+
+
+@st.cache_data(show_spinner="Combining the booms", max_entries=2)
+def from_mast_page(_export, key: str):
+    return pipeline.mast_frame(_export)
 
 
 @st.cache_data
@@ -37,7 +36,9 @@ def oedb_types() -> list[str]:
 
 
 def get_curve(choice: str, upload, diameter: float) -> pcm.PowerCurve:
-    if choice == "Upload CSV" and upload is not None:
+    if choice == "Upload my own":
+        if upload is None:
+            raise ValueError("upload the power curve file in the sidebar, or pick a curve from the list")
         return pcm.load_curve(upload, name=Path(upload.name).stem, rotor_diameter=diameter)
     if choice.startswith("windpowerlib: "):
         return pcm.from_windpowerlib(choice.removeprefix("windpowerlib: "))
@@ -53,10 +54,16 @@ def render():
         st.subheader("Resource and yield analysis")
 
         st.subheader("Data")
-        mast_file = st.file_uploader("Mast CSV (10-min)", type="csv",
-                                     help="Columns WS_<h>, WS_<h>_SD, WD_<h>, T_<h>, P_<h> plus a timestamp. Leave empty for sample data.")
-        ref_file = st.file_uploader("Long-term reference CSV (hourly)", type="csv",
-                                    help="Reanalysis node, e.g. ERA5. Columns WS_<h>, WD_<h>.")
+        ready = uploads.loaded_mast()
+        use_ready = bool(ready) and st.checkbox(f"Use {ready[0].site['name']} from the Mast data page", True,
+                                                help="Includes the corrections you made in its Sensors table.")
+        mast_file = None
+        if not use_ready:
+            mast_file = uploads.upload("Mast data file", "mast_files", type=uploads.MAST_TYPES, accept_multiple_files=True,
+                                       help=uploads.MAST_HELP)
+        own = bool(use_ready or mast_file)
+        ref_file = uploads.upload("Long-term reference (hourly, in UTC)", "ref_file", type=["csv", "txt", "xlsx"],
+                                  help="Reanalysis node, e.g. ERA5. Wind speed and direction with the height in the name, such as WS_100, WD_100.")
         use_lt = st.checkbox("Long-term correct (variance ratio MCP)", value=True)
         gap_fill = st.checkbox("ML gap filling of top anemometer", value=False,
                                help="Gradient boosting from lower sensors, direction, hour and reference. See the AI tab for its evaluation.")
@@ -67,10 +74,10 @@ def render():
             lib = ["windpowerlib: " + t for t in oedb_types()]
         except Exception:
             lib = []
-        choice = st.selectbox("Power curve", local + ["Upload CSV"] + lib)
+        choice = st.selectbox("Power curve", local + ["Upload my own"] + lib)
         pc_upload, diam = None, 140.0
-        if choice == "Upload CSV":
-            pc_upload = st.file_uploader("Power curve CSV (ws, power_kw)", type="csv")
+        if choice == "Upload my own":
+            pc_upload = st.file_uploader("Power curve (wind speed, power)", type=["csv", "txt", "xlsx"])
             diam = st.number_input("Rotor diameter (m)", 50.0, 250.0, 140.0)
         hub = st.number_input("Hub height (m)", 60.0, 200.0, 140.0, step=5.0)
         n_wtg = st.number_input("Number of turbines", 1, 500, 10)
@@ -92,11 +99,25 @@ def render():
                   "max_shear_jump": st.number_input("vertical consistency (m/s)", 1.0, 15.0, q0.max_shear_jump)}
 
     try:
-        raw = load_mast(mast_file)
-        ref = load_ref(ref_file) if use_lt else None
+        notes, site = [], {}
+        if use_ready:
+            raw, notes = from_mast_page(ready[0], ready[1])
+            site = ready[0].site
+        elif mast_file:
+            raw, notes, site = uploads.mast_frame(mast_file)
+        else:
+            raw = load_mast(DATA / "sample_mast.csv")
+        # the demo reference belongs to the demo mast: never correct a real mast with it
+        ref = uploads.reference_frame(ref_file) if use_lt and (ref_file is not None or not own) else None
+        if ref is not None and not io.channels(ref, "WD"):
+            raise ValueError("the reference has no wind direction column, which the long-term correction needs")
+        if ref is not None and own:       # the mast stays in local time, so that day and night shear stay where they belong
+            tz = site.get("time_zone") or "UTC+5:30"
+            ref = ref.set_axis(ref.index + (ref.index[:1] - reference.to_utc(ref.index[:1], tz))[0], axis=0)
+            notes = notes + [f"Long-term reference: {ref_file.name}, moved from UTC to the mast's time zone ({tz})."]
         curve = get_curve(choice, pc_upload, diam)
     except Exception as e:  # show the reason, not a stack trace
-        st.error(f"Could not load input: {e}")
+        st.error(f"Could not load the input: {e}")
         return
 
     prep = prepare(raw, qk)
@@ -104,13 +125,23 @@ def render():
     ref_wd = max(io.channels(ref, "WD").items())[1] if ref is not None else "WD_100"
     cfg = pipeline.AssessmentConfig(curve=curve, hub_height=hub, n_turbines=int(n_wtg), losses=aep.Losses(**L),
                                     uncertainty=aep.Uncertainty(**U), density_method=dens, use_longterm=use_lt,
-                                    ref_ws=ref_ws, ref_wd=ref_wd, lifetime_years=int(years), gap_fill=gap_fill)
-    res = pipeline.run(raw, cfg, ref, prepared=prep)
+                                    ref_ws=ref_ws, ref_wd=ref_wd, lifetime_years=int(years), gap_fill=gap_fill, site_elevation=site.get("elevation") or 0.0)
+    try:
+        res = pipeline.run(raw, cfg, ref, prepared=prep)
+    except Exception as e:
+        st.error(f"Could not run the assessment: {e}")
+        return
     S = res["summary"]
     st.session_state["result"] = res
     st.session_state["config"] = cfg
 
-    if mast_file is None:
+    for n in notes:
+        st.info(n)
+    if own and use_lt and ref is None:
+        st.info("Not long-term corrected: no reference is loaded. Upload an ERA5 or MERRA-2 series in the sidebar to correct for a windy or calm year.")
+    if S.get("season_note"):
+        st.warning(S["season_note"])
+    if not own:
         st.caption("Showing synthetic sample data (South-India-like site). Upload a mast CSV in the sidebar to use your own.")
 
     tabs = st.tabs(["Overview", "Data & QC", "Wind resource", "Weibull & shear", "Energy yield", "Scenarios", "AI analytics"])

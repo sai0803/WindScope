@@ -28,6 +28,10 @@ def wasp_tab(ws: pd.Series, wd: pd.Series, lat: float, lon: float, height: float
     then per speed bin: upper bin edge and per-mille frequency within each sector."""
     d = pd.DataFrame({"ws": ws, "wd": wd}).dropna()
     d = d[d["ws"] >= 0]
+    if d.empty:
+        raise ValueError("no records with both a valid speed and a valid direction")
+    if lat is None or lon is None:
+        raise ValueError("the site latitude and longitude are not set")
     d["sec"] = sector_of(d["wd"], n_sectors).astype(int)
     edges = np.arange(0, max_speed + bin_width, bin_width)
     freq = d["sec"].value_counts(normalize=True).reindex(range(n_sectors), fill_value=0) * 100
