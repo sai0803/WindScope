@@ -1,15 +1,17 @@
 """Workflow 2: WindPRO per-WTG results -> losses, uncertainty, P-values, QA, Excel appendix, draft text."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from windscope import powercurve
 from windscope.eya import park, cascade, excel, qa
 from windscope.ai import narrative
-from app import charts
+from app import charts, uploads
 from app.llm_config import HELP, caption, get_llm
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -18,6 +20,32 @@ DATA = Path(__file__).resolve().parents[1] / "data"
 @st.cache_data
 def _read(upload, pattern):
     return park.read(upload if upload is not None else DATA / "sample_park_result.txt", pattern)
+
+
+def defaults(up) -> dict:
+    """Turbine details for the sidebar: from the export when it has them, so a real layout does not start on demo values."""
+    v = {"site": "Demo site", "turbine": "Generic 5.0 MW", "rated": 5.0, "rotor": 170.0, "hub": 140.0}
+    if up is None:
+        return {**v, "assumed": []}
+    v["assumed"] = ["capacity", "rotor diameter", "hub height"]
+    v["site"], v["turbine"] = Path(up.name).stem, ""
+    try:
+        d = _read(up, r"_P(\d+)_")
+    except Exception:
+        return v                          # the page reports the reading error itself
+    if "turbine" in d and d["turbine"].notna().any():
+        v["turbine"] = str(d["turbine"].mode().iloc[0])
+    for key, col, scale, lo, hi in (("rated", "rated_kw", 1000, 0.5, 20), ("rotor", "rotor_d", 1, 50, 300), ("hub", "hub_height", 1, 50, 250)):
+        x = d[col].median() / scale if col in d else None
+        if x is not None and lo <= x <= hi:
+            v[key] = float(x)
+            v["assumed"].remove({"rated": "capacity", "rotor": "rotor diameter", "hub": "hub height"}[key])
+    return v
+
+
+def assumed_text(v) -> str:
+    return (f"The file does not state {', '.join(v['assumed'])}. The sidebar shows placeholders, so set the real values: "
+            "the load factor depends on them.")
 
 
 def _layout_map(d: pd.DataFrame, findings: pd.DataFrame) -> go.Figure:
@@ -40,21 +68,29 @@ def _layout_map(d: pd.DataFrame, findings: pd.DataFrame) -> go.Figure:
 def render():
     with st.sidebar:
         st.subheader("WindPRO results to EYA")
-        up = st.file_uploader("PARK result export (.txt/.csv/.xlsx)", type=["txt", "csv", "xlsx"],
+        up = uploads.upload("PARK result export (.txt/.csv/.xlsx)", "park_file", type=["txt", "csv", "xlsx"],
                               help="WindPRO PARK 'Result to file', or any table with label, gross and wake (or Result and Efficiency).")
         pattern = st.text_input("Phase pattern in labels (regex)", r"_P(\d+)_")
-        site = st.text_input("Site name", "Demo site")
-        turbine = st.text_input("Turbine model", "Generic 5.0 MW")
-        rated = st.number_input("Capacity basis per WTG (MW)", 0.5, 20.0, 5.0, 0.1)
-        rotor = st.number_input("Rotor diameter (m)", 50.0, 300.0, 170.0)
-        hub = st.number_input("Hub height (m)", 50.0, 250.0, 140.0)
+        v = defaults(up)
+        site = st.text_input("Site name", v["site"])
+        turbine = st.text_input("Turbine model", v["turbine"])
+        rated = st.number_input("Capacity basis per WTG (MW)", 0.5, 20.0, v["rated"], 0.1,
+                                help="Starts at the rated power in the export. Change it if the report uses another basis.")
+        rotor = st.number_input("Rotor diameter (m)", 50.0, 300.0, v["rotor"])
+        hub = st.number_input("Hub height (m)", 50.0, 250.0, v["hub"])
         rho = st.number_input("Site air density (kg/m3)", 1.0, 1.3, 1.140, 0.001, format="%.3f")
-        pc_up = st.file_uploader("Power curve CSV (optional: ws, power, ct)", type="csv")
+        pc_up = st.file_uploader("Power curve (optional: wind speed, power, ct)", type=["csv", "txt", "xlsx"])
     try:
+        re.compile(pattern)
+        if re.compile(pattern).groups != 1:
+            raise ValueError("The phase pattern needs exactly one pair of brackets around the phase number, as in _P(\\d+)_")
         d0 = _read(up, pattern)
     except Exception as e:
         st.error(f"Could not read the results file: {e}")
         return
+    if v["assumed"]:
+        st.warning(assumed_text(v))
+    fid = uploads.file_id(up)             # a draft belongs to one file
     if up is None:
         st.caption("Showing a synthetic 48-WTG PARK export. Upload your own in the sidebar.")
 
@@ -87,9 +123,11 @@ def render():
     pc = None
     pc_max = None
     if pc_up is not None:
-        pc = pd.read_csv(pc_up)
-        pmax = pc.iloc[:, 1].max()
-        pc_max = pmax / 1000 if pmax > 100 else pmax
+        try:
+            pc = powercurve.curve_table(pc_up)
+            pc_max = pc["power_kw"].max() / 1000
+        except Exception as e:
+            st.error(f"Could not read the power curve. {e}")
     findings = qa.check_layout(d, rotor_d=rotor, wind_axis_deg=axis, along_d=along, cross_d=cross, hub_height=hub,
                                rated_mw=rated, power_curve_max_mw=pc_max)
 
@@ -122,7 +160,10 @@ def render():
                 "plf_pct", "p50_gwh", "p75_gwh", "p90_gwh", "elevation"]
         st.dataframe(d[[c for c in show if c in d]].round(3), width="stretch", height=420)
     with t[2]:
-        st.plotly_chart(_layout_map(d, findings[findings["severity"] != "info"]), width="stretch")
+        if park.has_coordinates(d):
+            st.plotly_chart(_layout_map(d, findings[findings["severity"] != "info"]), width="stretch")
+        else:
+            st.info("The file has no complete set of coordinates, so there is no map and turbine spacing is not checked.")
         st.dataframe(findings, width="stretch")
     with t[3]:
         facts = narrative.round_facts({"overall": S, "phases": {k: v for k, v in phases.items() if k != "All"},
@@ -136,11 +177,11 @@ def render():
             caption(llm_cfg)
             with st.spinner("Writing"):
                 try:
-                    st.session_state.eya_text = narrative.generate({}, client=llm_cfg[0], model=llm_cfg[2],
+                    st.session_state[f"eya_text_{fid}"] = narrative.generate({}, client=llm_cfg[0], model=llm_cfg[2],
                                                                    prompt=narrative.EYA_PROMPT, facts=facts)
                 except Exception as e:
                     st.error(f"Draft error: {e}")
-        n = st.session_state.get("eya_text")
+        n = st.session_state.get(f"eya_text_{fid}")
         if n:
             if n.unverified_numbers:
                 st.warning(f"Unverified numbers after {n.attempts} attempts: {', '.join(n.unverified_numbers)}")
@@ -148,7 +189,7 @@ def render():
                 st.success(f"All numbers verified against the results (attempt {n.attempts}).")
             st.markdown(n.text)
     with t[4]:
-        n = st.session_state.get("eya_text")
+        n = st.session_state.get(f"eya_text_{fid}")
         st.download_button("EYA appendix (.xlsx, live formulas, phase sheets, QA, draft text)",
                            excel.build(d, inp, qa=findings, narrative=n.text if n else "", power_curve=pc),
                            file_name=f"{site.replace(' ', '_')}_EYA_appendix.xlsx")

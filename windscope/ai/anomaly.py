@@ -13,7 +13,9 @@ with wind, a flat power plateau), ML for everything that just looks wrong.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
@@ -30,6 +32,28 @@ class AnomalyConfig:
     plateau_rel_std: float = 0.01
     contamination: float = 0.03  # IsolationForest expected outlier share
     random_state: int = 0
+
+
+def read_scada(source) -> pd.DataFrame:
+    """Turbine SCADA export with loosely matched names: wind speed and active power, optional pitch and rotor speed."""
+    from ..ingest.mast_file import read_columns
+    df = read_columns(source)
+    skip = re.compile(r"(?<![a-z])(min|max|std|stdev|sd|dev|reactive|setpoint|theor\w*|expected|direction|dir)(?![a-z])")
+    want = {"wind_speed": r"wind.?speed|windspeed|(?<![a-z])ws(?![a-z])", "power_kw": r"active.?power|power|(?<![a-z])kw(?![a-z])",
+            "pitch_deg": r"pitch|blade.?angle", "rotor_rpm": r"rotor.?(speed|rpm)|(?<![a-z])rpm(?![a-z])"}
+    out = {}
+    for key, pat in want.items():
+        c = next((c for c in df if re.search(pat, c.lower().replace("_", " ")) and not skip.search(c.lower().replace("_", " "))), None)
+        if c is not None:
+            out[key] = df[c]
+            if key == "power_kw" and re.search(r"(?<![a-z])mw(?![a-z])", c.lower().replace("_", " ")):
+                out[key] = df[c] * 1000
+            elif key == "power_kw" and re.search(r"[\[( ]w[\]) ]?$", c.lower().replace("_", " ")):
+                out[key] = df[c] / 1000
+    missing = [k for k in ("wind_speed", "power_kw") if k not in out]
+    if missing:
+        raise ValueError(f"No column found for {' and '.join(missing)}. The file has: {', '.join(map(str, df.columns[:12]))}")
+    return pd.DataFrame(out)
 
 
 def empirical_curve(ws: pd.Series, p: pd.Series, rated: float, cfg: AnomalyConfig, n_iter: int = 3) -> pd.DataFrame:
@@ -78,7 +102,11 @@ def detect(df: pd.DataFrame, rated: float, cfg: AnomalyConfig | None = None) -> 
     """Return the input with expected power, scores and a category per record."""
     cfg = cfg or AnomalyConfig()
     df = df.dropna(subset=["wind_speed", "power_kw"])
+    if len(df) < 500:
+        raise ValueError(f"only {len(df)} records have both wind speed and power; at least 500 are needed")
     curve = empirical_curve(df["wind_speed"], df["power_kw"], rated, cfg)
+    if curve.empty:
+        raise ValueError("no power curve could be fitted: check the rated power and that wind speed is in m/s and power in kW")
     f = features(df, curve, rated)
 
     cols = [c for c in ["ws", "p_norm", "resid_norm", "z_1h", "z_1d", "p_std_1h", "pitch_deg", "rotor_rpm"] if c in f]

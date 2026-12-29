@@ -2,7 +2,7 @@ numpy>=1.26
 pandas>=2.1
 scipy>=1.11
 plotly>=5.18
-streamlit>=1.35
+streamlit>=1.52
 scikit-learn>=1.4
 windpowerlib==0.2.2
 pytest>=8.0

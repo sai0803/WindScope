@@ -81,6 +81,10 @@ def evaluate(df: pd.DataFrame, target: str, ref: pd.DataFrame | None = None, ref
     model = fit_model(X, work[target])
     ml = pd.Series(model.predict(X[hide]), index=truth.index)
     ws = channels(df, "WS")
+    if not starts:
+        raise ValueError(f"{target} has no unbroken {block_len}-record block to test on")
+    if len(ws) < 2:
+        raise ValueError("gap filling needs a second anemometer height to fill from")
     lower = ws[sorted(h for h in ws if ws[h] != target)[-1]]
     base = ratio_fill(work, target, lower)[hide]
 

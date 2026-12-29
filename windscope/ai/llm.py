@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 from types import SimpleNamespace as NS
 
+from ..net import urlopen
+
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = "openai/gpt-oss-120b"      # free tier, supports tool calling
 ANTHROPIC_MODEL = "claude-opus-5-5"
@@ -34,7 +36,7 @@ def _http_post(url: str, payload: dict, headers: dict, timeout: float = 120, ret
     """POST JSON. On a free-tier rate limit (429) wait as Groq asks (at most 60 s) and retry."""
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")[:500]

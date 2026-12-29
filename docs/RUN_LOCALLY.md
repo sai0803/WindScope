@@ -36,7 +36,7 @@ You need about 15 minutes. Nothing here costs money.
 
 ## 2. Get the code
 
-Either unzip windscope_v3.zip into your Documents folder (double-click the zip), or clone it:
+Either unzip windscope_v3_1.zip into your Documents folder (double-click the zip), or clone it:
 
     cd ~/Documents
     git clone https://github.com/sai0803/WindScope.git windscope
@@ -94,6 +94,15 @@ To stop the app press Ctrl + C in Terminal. Next time you only need:
 3. Paste one line: `GROQ_API_KEY = "gsk_your_key"` and click Save. The app restarts with AI enabled.
 
 Never upload client files to the public app. Use your laptop for those.
+
+## Which files each page reads
+
+- Mast data: NRG SymphoniePRO text, the older NRG Symphonie Data Retriever text, Windographer or Campbell text, CSV, Excel.
+  Select several monthly files at once to join them. Raw .rld and .rwd files must be exported to text in NRG's software first.
+- If a sensor is not recognised, set its kind and height in the Sensors tab. The other pages use the corrected table.
+- PARK results: text, CSV or Excel, on any sheet, with a label column and Result + Efficiency or Gross + Wake loss.
+- Power curves: CSV, text or Excel with a wind speed and a power column, in kW, MW or W.
+- Long-term reference: hourly, in UTC, with the height in the column names, for example WS_100 and WD_100.
 
 ## Free-tier limits
 

@@ -12,7 +12,9 @@ from windscope.agent.agent import Agent
 from windscope.agent.workspace import EYAWorkspace, MastWorkspace, Project
 from windscope.ai import narrative
 from windscope.eya import park
-from windscope.ingest import symphonie
+from windscope.ingest import mast_file
+from app import uploads
+from app import eya_page
 from app.llm_config import HELP, caption, get_llm
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -24,32 +26,45 @@ TOOL_LABEL = {"inspect_mast": "Read the mast file", "run_qc": "Ran quality contr
 MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv": "text/csv"}
 
 
-@st.cache_data(show_spinner="Reading the mast file")
-def _mast(upload):
-    return symphonie.read(upload if upload is not None else DATA / "sample_symphonie_export.txt")
-
-
-@st.cache_data(show_spinner="Reading the reference")
 def _reference(upload):
-    df = wio.load_csv(upload if upload is not None else DATA / "sample_reference.csv")
+    df = uploads.reference_frame(upload)
     return df[max(wio.channels(df, "WS").items())[1]]
 
 
+def _mast(files):
+    m = mast_file.build(uploads.load_table(files))
+    if not any(c.startswith("WS_") for c in m.data):
+        raise ValueError("No wind speed column with a height was recognised. Open the file on the Mast data to WindPRO page, "
+                         "complete its Sensors table, and come back: the agent then uses that table.")
+    return m
+
+
 def _mast_workspace():
-    up = st.file_uploader("SymphoniePRO export (.txt)", type=["txt"], help="Leave empty for the synthetic demo mast.")
-    ref = st.file_uploader("Reference CSV in UTC (optional: timestamp, WS_100)", type=["csv"],
+    ready = uploads.loaded_mast()
+    use_ready = False
+    if ready:
+        use_ready = st.checkbox(f"Use {ready[0].site['name']} from the Mast data page", True,
+                                help="Includes the corrections you made in its Sensors table.")
+    up = None
+    if not use_ready:
+        up = uploads.upload("Mast data file", "mast_files", type=uploads.MAST_TYPES, accept_multiple_files=True, help=uploads.MAST_HELP)
+    ref = st.file_uploader("Reference file in UTC (optional: time, WS_100)", type=["csv", "txt", "xlsx"],
                            help="ERA5 or MERRA-2. Used only to check the mast clock.")
-    demo_ref = up is None or ref is not None              # never compare a real mast with the demo reference
-    return (up, ref), lambda: MastWorkspace(_mast(up), _reference(ref) if demo_ref else None)
+    demo_ref = (not use_ready and not up) or ref is not None              # never compare a real mast with the demo reference
+    key = ready[1] if use_ready else uploads.file_id(up)
+    return (key, ref), lambda: MastWorkspace(ready[0] if use_ready else _mast(up), _reference(ref) if demo_ref else None)
 
 
 def _eya_workspace(llm_cfg):
-    up = st.file_uploader("PARK result export (.txt/.csv/.xlsx)", type=["txt", "csv", "xlsx"], help="Leave empty for the demo layout.")
-    p = Project(site_name=st.text_input("Site name", "Demo site"), turbine=st.text_input("Turbine model", "Generic 5.0 MW"),
-                rated_mw=st.number_input("Capacity basis per WTG (MW)", 0.5, 20.0, 5.0, 0.1),
-                power_curve_max_mw=st.number_input("Highest power on the curve (MW)", 0.5, 20.0, 5.0, 0.1),
-                hub_height=st.number_input("Hub height (m)", 50.0, 250.0, 140.0),
-                rotor_d=st.number_input("Rotor diameter (m)", 50.0, 300.0, 170.0),
+    up = uploads.upload("PARK result export (.txt/.csv/.xlsx)", "park_file", type=["txt", "csv", "xlsx"], help="Leave empty for the demo layout.")
+    v = eya_page.defaults(up)
+    if v["assumed"]:
+        st.warning(eya_page.assumed_text(v))
+    p = Project(site_name=st.text_input("Site name", v["site"]), turbine=st.text_input("Turbine model", v["turbine"]),
+                rated_mw=st.number_input("Capacity basis per WTG (MW)", 0.5, 20.0, v["rated"], 0.1),
+                power_curve_max_mw=st.number_input("Highest power on the curve (MW)", 0.5, 20.0, v["rated"], 0.1),
+                hub_height=st.number_input("Hub height (m)", 50.0, 250.0, v["hub"]),
+                rotor_d=st.number_input("Rotor diameter (m)", 50.0, 300.0, v["rotor"]),
                 air_density=st.number_input("Air density (kg/m3)", 1.0, 1.3, 1.140, 0.001, format="%.3f"),
                 wind_axis_deg=st.number_input("Prevailing wind axis (deg)", 0.0, 360.0, 255.0))
     writer = None
@@ -134,7 +149,7 @@ def render():
         try:
             ws = make()
         except Exception as e:
-            st.error(f"Could not read the file: {e}")
+            st.error(f"Could not read the file. {e}")
             return
         client, model = (llm_cfg[0], llm_cfg[2]) if use_ai else (standin.RulesClient(), standin.MODEL)
         agent = st.session_state.agent = Agent(ws, client, model)

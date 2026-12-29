@@ -17,7 +17,9 @@ DATA = Path(__file__).resolve().parents[1] / "data"
 
 @st.cache_data
 def _scada(file):
-    return pd.read_csv(file if file is not None else DATA / "sample_scada.csv", parse_dates=[0], index_col=0)
+    if file is not None:
+        return anomaly.read_scada(file)
+    return pd.read_csv(DATA / "sample_scada.csv", parse_dates=[0], index_col=0)
 
 
 @st.cache_data
@@ -37,10 +39,14 @@ def render(raw, cfg, ref, prep, res):
         st.write("Turbine SCADA: empirical power curve, residual z-scores, IsolationForest and rules for downtime, "
                  "curtailment, underperformance and sensor issues. Sample data is synthetic with known labels.")
         c = st.columns(3)
-        up = c[0].file_uploader("SCADA CSV (timestamp, wind_speed, power_kw, optional pitch_deg, rotor_rpm)", type="csv")
+        up = c[0].file_uploader("Turbine SCADA (time, wind speed, active power, optional pitch and rotor speed)", type=["csv", "txt", "xlsx"])
         rated = c[1].number_input("Rated power (kW)", 100.0, 20000.0, 3300.0)
         cont = c[2].slider("IsolationForest contamination", 0.005, 0.10, 0.03, 0.005)
-        r = _detect(_scada(up), rated, cont)
+        try:
+            r = _detect(_scada(up), rated, cont)
+        except Exception as e:
+            st.error(f"Could not analyse the SCADA file: {e}")
+            return
         st.plotly_chart(charts.anomaly_scatter(r, "Power curve with detected anomalies"), width="stretch")
         a, b = st.columns(2)
         a.subheader("Lost energy by category")
@@ -54,7 +60,11 @@ def render(raw, cfg, ref, prep, res):
         target = res["ws_channels"][res["h_top"]]
         st.write(f"Blocks of 6 h of valid {target} data are hidden, then filled by the classic ratio method and by gradient "
                  "boosting. Scores are on the hidden truth.")
-        ev = _gap_eval(prep["clean"], target, ref, cfg.ref_ws if ref is not None else None)
+        try:
+            ev = _gap_eval(prep["clean"], target, ref, cfg.ref_ws if ref is not None else None)
+        except Exception as e:
+            st.info(f"The comparison cannot run on this record: {e}.")
+            return
         st.dataframe(ev.round(3), width="stretch")
         st.caption("Turn on 'ML gap filling' in the sidebar to use the filled series in the assessment. "
                    f"Records filled in the current run: {res['summary']['gap_filled_records']}.")

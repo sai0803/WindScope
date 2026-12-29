@@ -138,6 +138,8 @@ def vane_offset(clean: pd.DataFrame, sensors: pd.DataFrame, step: int = 5) -> di
             continue
         (ca, ba), (cb, bb) = g[["column", "bearing_deg"]].iloc[:2].itertuples(index=False)
         ok = (clean[ca] > MIN_WS) & (clean[cb] > MIN_WS) & wd.notna()
+        if ok.sum() < 500 or pd.isna(ba) or pd.isna(bb):
+            return {"booms": [ca, cb], "correction_deg": None, "note": "needs boom bearings and enough valid records"}
         q = np.log(clean[cb][ok] / clean[ca][ok])
         # take out bias and drift (the level over a month), so only the dependence on direction is left
         q = q - q.rolling("30D", center=True).median()

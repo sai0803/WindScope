@@ -14,6 +14,8 @@ import re
 import numpy as np
 import pandas as pd
 
+from .park import has_coordinates
+
 
 def _f(sev, check, item, detail):
     return {"severity": sev, "check": check, "item": item, "detail": detail}
@@ -65,7 +67,7 @@ def check_layout(d: pd.DataFrame, rotor_d: float | None = None, wind_axis_deg: f
         if c in d:
             for lab in d.loc[d[c].isna(), "label"]:
                 out.append(_f("error", "missing value", lab, f"{c} is empty"))
-    if rotor_d and (({"easting", "northing"} <= set(d)) or ({"longitude", "latitude"} <= set(d))):
+    if rotor_d and has_coordinates(d):
         sv = spacing_violations(d, rotor_d, wind_axis_deg, along_d, cross_d)
         for r in sv.itertuples():
             out.append(_f("warning", f"spacing {along_d:g}D x {cross_d:g}D", f"{r.wtg_a} / {r.wtg_b}",
@@ -78,7 +80,8 @@ def check_layout(d: pd.DataFrame, rotor_d: float | None = None, wind_axis_deg: f
                 out.append(_f("warning", "wake outlier", lab, f"wake {w:.2f} % vs median {d['wake_pct'].median():.2f} %"))
     if {"free_ws", "gross_mwh"} <= set(d) and len(d) >= 8:
         ok = d[["free_ws", "gross_mwh"]].dropna()
-        b, a = np.polyfit(ok["free_ws"], ok["gross_mwh"], 1)
+        # without a spread of wind speeds there is no trend to compare with
+        b, a = np.polyfit(ok["free_ws"], ok["gross_mwh"], 1) if len(ok) > 2 and ok["free_ws"].std() > 1e-6 else (0.0, ok["gross_mwh"].mean())
         resid = d["gross_mwh"] - (a + b * d["free_ws"])
         z = _robust_z(resid)
         for lab, zz, g, ws in zip(d["label"], z, d["gross_mwh"], d["free_ws"]):

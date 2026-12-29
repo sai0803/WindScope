@@ -13,6 +13,7 @@ formulas reproduce them.
 from __future__ import annotations
 
 import io
+import re
 
 import pandas as pd
 from openpyxl import Workbook
@@ -27,7 +28,7 @@ LOSS_LABELS = {"availability": "Availability", "electrical": "Electrical", "turb
 
 
 def _sheet(wb: Workbook, title: str, d: pd.DataFrame, inp: EYAInputs):
-    ws = wb.create_sheet(title[:31])
+    ws = wb.create_sheet(re.sub(r"[\\/*?:\[\]]", "-", str(title))[:31])
     losses = [(k, v) for k, v in inp.losses_pct.items()]
     n = len(d)
     first = max(20, 13 + len(losses) + 4)

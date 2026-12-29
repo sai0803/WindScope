@@ -12,7 +12,7 @@ anomaly detection on SCADA, ML gap filling, a tool-calling analyst assistant and
 WindScope does not try to replace WindPRO or WAsP. Flow and wake modelling stay in WindPRO. WindScope takes over
 the slow, error-prone work on either side of it:
 
-    1. Mast data to WindPRO       raw NRG SymphoniePRO export -> sensor table from the file header -> QC (range,
+    1. Mast data to WindPRO       raw mast file (NRG, CSV, Excel) -> sensor table from the file header -> QC (range,
                                   flatline, spike, vertical, dead-sensor offset) -> mast-shadow boom merge -> QC log
                                   -> ERA5 reference fetch and screening (r2, time-zone lag) -> WindPRO-ready time
                                   series txt and WAsP .tab

@@ -37,8 +37,9 @@ def concurrent(site: pd.Series, ref: pd.DataFrame, ref_ws: str, ref_wd: str, fre
                min_coverage: float = 0.8) -> pd.DataFrame:
     """Average the site series to the reference timestep and align."""
     step = site.index.to_series().diff().mode().iloc[0]
-    per = int(pd.Timedelta(freq) / step)
-    g = site.resample(freq)
+    per = max(1, int(pd.Timedelta(freq) / step))
+    # a UTC reference moved to Indian time sits on the half hour, so average the mast over the same hours
+    g = site.resample(freq, offset=ref.index[0] - ref.index[0].floor("1h"))
     s = g.mean().where(g.count() >= min_coverage * per)
     d = pd.DataFrame({"site": s, "ref": ref[ref_ws], "ref_wd": ref[ref_wd]}).dropna()
     return d

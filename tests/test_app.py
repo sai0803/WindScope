@@ -52,3 +52,27 @@ def test_agent_page_runs_to_files(root, monkeypatch, job, first_file):
         ask[0].click().run()
         assert not at.exception, at.exception
     assert at.session_state.agent.status == "done" and first_file in at.session_state.agent.ws.files
+
+
+def test_uploaded_mast_reaches_every_page(root):
+    """An older-format file goes in once; the yield page and the agent then work on it, not on the demo data."""
+    from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
+    from test_mast_files import sdr
+
+    lines = (root / "data" / "sample_symphonie_export.txt").read_text().splitlines(keepends=True)
+    i = next(k for k, l in enumerate(lines) if l.startswith("Timestamp"))
+    old = sdr(("".join(lines[:i + 1]), lines[i + 1:i + 20001]), "%Y-%m-%d %H:%M:%S")
+    f = UploadedFile(UploadedFileRec("x1", "old_logger.txt", "text/plain", old.encode()), None)
+    at = AppTest.from_file(str(root / "streamlit_app.py"), default_timeout=240)
+    at.session_state["_mast_files"] = [f]
+    at.run()
+    at.sidebar.radio[0].set_value(PAGES[0]).run()
+    assert not at.exception and not at.error, [e.value for e in [*at.exception, *at.error]]
+    assert any("Symphonie Data Retriever" in m.value for m in at.markdown)
+    at.sidebar.radio[0].set_value(PAGES[3]).run()
+    assert not at.exception and not at.error, [e.value for e in [*at.exception, *at.error]]
+    assert any(c.label == "Use Demo from the Mast data page" for c in at.checkbox)
+    assert any("calendar months" in w.value for w in at.warning)
+    at.sidebar.radio[0].set_value(PAGES[4]).run()
+    next(b for b in at.button if b.label == "Start").click().run()
+    assert not at.exception and at.session_state.agent.ws.export.site["name"] == "Demo"

@@ -51,8 +51,8 @@ def merge_redundant(clean: pd.DataFrame, sensors: pd.DataFrame, half_width: floa
         ca, cb = g["column"].tolist()
         # nearest vane in height, preferring a valid record from any vane as fallback
         vane_cols = (vanes.assign(d=(vanes["height_m"] - h).abs()).sort_values("d")["column"].tolist())
-        wd = out[vane_cols[0]].copy()
-        for vc in vane_cols[1:]:
+        wd = pd.Series(np.nan, index=out.index)        # without a vane no boom can be called shadowed: average both
+        for vc in vane_cols:
             wd = wd.fillna(out[vc])
         merged, src = merge_pair(out[ca], out[cb], g["bearing_deg"].iloc[0], g["bearing_deg"].iloc[1], wd, half_width)
         name = f"WS_{h:g}"
