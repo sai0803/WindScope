@@ -63,8 +63,8 @@ def _measured():
              "know the right answer for every reading. They are not results for real masts.")
     a = pd.DataFrame(r["sensors"]).T
     st.dataframe(a[["rules_found_pct", "auto_found_pct", "asked_pct", "auto_healthy_removed_pct"]].rename(columns={
-        "rules_found_pct": "faulty readings found by rules only %", "auto_found_pct": "found and removed automatically %",
-        "asked_pct": "raised as doubtful %", "auto_healthy_removed_pct": "healthy readings removed by mistake %"}), width="stretch")
+        "rules_found_pct": "found by rules only %", "auto_found_pct": "found automatically %",
+        "asked_pct": "raised as doubtful %", "auto_healthy_removed_pct": "healthy ones removed %"}), width="stretch")
     st.dataframe(pd.DataFrame(r["faults"]).rename(columns={
         "faulty_readings": "faulty readings", "rules_found_pct": "rules only %", "auto_found_pct": "automatic %", "asked_pct": "doubtful %"}),
         width="stretch", hide_index=True)

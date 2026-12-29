@@ -88,6 +88,21 @@ Tuning rules until they pass 50 of 50 would only prove that they fit those 50.
 How do you find a vane error without another vane? The mast slows the wind behind it. Two opposite booms show where that shadow
 falls, and the boom bearings say where it should fall. The difference is the vane error.
 
+## Automatic validation
+
+What does it do? It predicts what each sensor should read from the others on the mast and learns which differences are faults.
+
+Why your own model and not an LLM? An LLM cannot judge a hundred thousand readings, and nobody could check its answer. Decision trees on
+20 measured features take seconds, cost nothing and can be tested. The LLM only settles the few doubtful periods.
+
+What is it trained on? Made-up masts with planted faults, because then the right answer is known. After that, raw and cleaned files of real
+masts: whatever the engineer removed is a fault.
+
+How do you avoid fooling yourself? Test masts are never training masts, and a real mast is scored before the model learns from it. A
+random split of readings would leak, because neighbouring readings of one fault are almost copies of each other.
+
+Where does it fail? Turned vanes: with two vanes that disagree, nothing says which one is wrong. So it asks.
+
 ## Resume entry
 
 WindScope, wind resource and energy yield assessment platform (Python, Streamlit, scikit-learn, LLM tool calling via Groq / Claude API).

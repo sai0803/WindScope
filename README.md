@@ -12,8 +12,8 @@ anomaly detection on SCADA, ML gap filling, a tool-calling analyst assistant and
 WindScope does not try to replace WindPRO or WAsP. Flow and wake modelling stay in WindPRO. WindScope takes over
 the slow, error-prone work on either side of it:
 
-    1. Mast data to WindPRO       raw mast file (NRG, CSV, Excel) -> sensor table from the file header -> QC (range,
-                                  flatline, spike, vertical, dead-sensor offset) -> mast-shadow boom merge -> QC log
+    1. Mast data to WindPRO       raw mast file (NRG, CSV, Excel) -> sensor table from the file header -> automatic
+                                  validation (rules plus a fault model that learns from your cleaned masts) -> mast-shadow boom merge -> QC log
                                   -> ERA5 reference fetch and screening (r2, time-zone lag) -> WindPRO-ready time
                                   series txt and WAsP .tab
     2. WindPRO results to EYA     PARK "Result to file" export -> loss and uncertainty cascade per WTG -> P50/P75/P90
@@ -58,6 +58,7 @@ ANTHROPIC_API_KEY switches to Claude. Everything else runs without a key.
     windscope/scenarios.py   turbine / hub height / fleet comparison through the full chain
     windscope/pipeline.py    one tested path from raw data to P90, used by the dashboard and the assistant
     windscope/ingest/          SymphoniePRO txt reader, boom merge, ERA5 (Open-Meteo) fetch and reference screening
+    windscope/autoqc/          automatic validation: fault model, doubtful periods, learning from cleaned masts
     windscope/export/          WindPRO time series txt, WAsP .tab writer and reader
     windscope/eya/park.py      WindPRO PARK result reader (xlsx or txt, header and separator detection)
     windscope/eya/cascade.py   per-WTG and per-phase loss cascade, PLF, P-values
@@ -75,6 +76,7 @@ ANTHROPIC_API_KEY switches to Claude. Everything else runs without a key.
     streamlit_app.py, app/     dashboard, one page per workflow
     scripts/                   synthetic sample data generators
     docs/RUN_LOCALLY.md        step-by-step setup on Windows or a Mac, free Groq key
+    docs/AUTO_VALIDATION.md    how automatic validation works, what it learned from, results and limits
     docs/AGENT.md              how the agent and the scorecard work
     docs/METHODOLOGY.md        methods, one section per topic (also the assistant's retrieval corpus)
 
@@ -94,6 +96,8 @@ ANTHROPIC_API_KEY switches to Claude. Everything else runs without a key.
 
     Excel appendix formulas               evaluated with pycel             equal to the Python cascade
     Workbook checker                       seeded faults in a synthetic appendix are all found
+
+    Automatic validation (planted faults)  91.8 % of faulty anemometer readings removed, 0.21 % of healthy ones; rules alone 17.3 %
 
     Agent scorecard, stand-in rules       48 of 50 cases (baseline without AI; the model has not been scored yet)
 

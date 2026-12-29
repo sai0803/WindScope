@@ -149,7 +149,10 @@ def render():
     v, taught = _validate(raw, sensors, qk, key)
 
     with result:
+        top, files, questions = st.container(), st.container(), st.container()
+    with questions:
         _doubtful(v, key)
+    with top:
         flags, clean, why = v.flags, v.clean, v.log()
         log = qc.flag_log(flags, min_records=1)
         st.subheader("Validated data")
@@ -158,9 +161,10 @@ def render():
                  + (f"learned from {taught} of your masts." if taught else "not yet learned from any of your masts. See Teach it your masts."))
         rec = v.recovery()
         main = why[why["result"] == "removed"].groupby(["channel", "problem"])["hours"].sum().reset_index().sort_values("hours")
+        main = main[main["hours"] >= 24]
         main = main.drop_duplicates("channel", keep="last").set_index("channel")["problem"]
         st.dataframe(pd.DataFrame({"recorded %": rec["raw_valid_%"], "validated %": rec["clean_valid_%"],
-                                   "main problem": main.reindex(rec.index).fillna("none")}).round(1), width="stretch")
+                                   "main problem (24 h or more)": main.reindex(rec.index).fillna("none")}).round(1), width="stretch")
         st.caption("MEASNET asks for at least 90 % valid wind speed and direction over 12 consecutive months. "
                    "Two sensors at one height can cover for each other: see Combined series.")
 
@@ -185,7 +189,7 @@ def render():
             pd.DataFrame(rep).T.to_excel(xw, sheet_name="Boom merge")
     cols = [c for c in merged.columns if wio.STD_PATTERN.match(c)]
     fname = re.sub(r"[^\w-]+", "_", s["name"]).strip("_") or "mast"
-    with result:
+    with files:
         c = st.columns(2)
         c[0].download_button("Download validated data for WindPRO", windpro.timeseries_txt(merged, cols), type="primary",
                              file_name=f"{fname}_clean_timeseries.txt")
