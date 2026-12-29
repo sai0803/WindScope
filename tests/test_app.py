@@ -3,7 +3,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 PAGES = ["1. Mast data to WindPRO", "2. WindPRO results to EYA", "3. Check an existing appendix",
-         "Resource and yield analysis", "AI agent", "Agent scorecard"]
+         "Resource and yield analysis", "AI agent", "Agent scorecard", "Teach it your masts"]
 
 
 @pytest.fixture(scope="module")

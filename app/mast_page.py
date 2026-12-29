@@ -1,4 +1,4 @@
-"""Workflow 1: raw logger export -> sensor config -> QC -> merged / gap-filled series -> reference screening -> WindPRO files."""
+"""Workflow 1: raw logger export -> automatic validation -> merged series -> reference screening -> WindPRO files."""
 from __future__ import annotations
 
 import re
@@ -10,17 +10,74 @@ import pandas as pd
 import streamlit as st
 
 from windscope import io as wio, qc, resource, longterm
+from windscope.ai.llm import LLMError
+from windscope.autoqc import learn, review
+from windscope.autoqc.validate import CAUSES, validate
 from windscope.ingest import mast_file, merge, reference
 from windscope.export import windpro
 from app import charts, uploads
+from app.llm_config import HELP, get_llm
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
 
-@st.cache_data(show_spinner="Running QC")
-def _qc(raw, sensors, cfg_kwargs):
-    flags = qc.run_qc(raw, qc.QCConfig(**cfg_kwargs), sensors=sensors)
-    return flags, qc.apply_flags(raw, flags)
+@st.cache_resource(show_spinner="Preparing the fault model", max_entries=2)
+def _models(taught):
+    return learn.Library().models()
+
+
+def _validate(raw, sensors, cfg_kwargs, key):
+    """Kept in the session, because the answers on doubtful periods belong to it."""
+    taught = tuple(learn.Library().names()) if uploads.on_own_computer() else ()
+    key = (key, tuple(cfg_kwargs.items()), taught)
+    if st.session_state.get("validation_key") != key:
+        models = _models(taught) if taught else None
+        with st.spinner("Checking every reading"):
+            st.session_state["validation"] = validate(raw, sensors, models, qc.QCConfig(**cfg_kwargs))
+        st.session_state["validation_key"] = key
+    return st.session_state["validation"], len(taught)
+
+
+def _doubtful(v, key):
+    """The few periods that are not clear. Each has a suggested answer, so nothing here has to be filled in."""
+    if not v.doubtful:
+        st.write("No doubtful periods. Nothing needs a decision from you.")
+        return
+    left = [p for p in v.doubtful if p.decided_by == "suggestion"]
+    st.subheader(f"Doubtful periods: {len(v.doubtful)}")
+    st.write("Long periods where the evidence is not clear. The suggested answer is already used in the files, so change one only if "
+             "you disagree.")
+    if left:
+        cfg = get_llm()
+        if cfg:
+            if st.button("Let the AI decide these"):
+                try:
+                    with st.spinner("Asking the AI"):
+                        r = review.review(v, cfg[0], cfg[2])
+                    st.session_state["ai_note"] = f"The AI decided {r['decided']} and was unsure about {r['left']}."
+                    st.rerun()
+                except (LLMError, OSError) as e:
+                    st.error(str(e))
+            st.caption(f"Sends the measured evidence below to {cfg[1].capitalize()}: sensor type, height, month, hours and error. The data, "
+                       "site name, coordinates and exact dates stay here.")
+            with st.expander("Show exactly what is sent"):
+                st.json(review.payload(v))
+        else:
+            st.caption("With an AI key, the AI can settle these for you. " + HELP)
+    if st.session_state.get("ai_note"):
+        st.info(st.session_state.pop("ai_note"))
+    for p in v.doubtful:
+        with st.container(border=True):
+            c = st.columns([4, 1])
+            c[0].write(f"**{p.channel}**, {p.start:%d %b %Y} to {p.end:%d %b %Y}, {p.hours:,.0f} h: {CAUSES[p.cause]}")
+            c[0].write(p.reason if not p.note else f"AI: {p.note}")
+            now = "Remove" if p.remove else "Keep"
+            pick = c[1].radio("Decision", ["Remove", "Keep"], index=0 if p.remove else 1, horizontal=True,
+                              key=f"doubt_{key}_{p.id}_{p.decided_by}_{now}")
+            c[1].caption({"suggestion": "suggested", "AI": "decided by AI", "you": "decided by you"}[p.decided_by])
+            if pick != now:
+                v.decide(p.id, pick == "Remove")
+                st.rerun()
 
 
 @st.cache_data(show_spinner="Fetching ERA5 from Open-Meteo")
@@ -55,7 +112,7 @@ def render():
         return
     st.write(f"Read as: {table.layout}. Records {table.data.index[0]} to {table.data.index[-1]}.")
 
-    tabs = st.tabs(["Sensors", "QC", "Combined series", "Reference", "Exports"])
+    result, *tabs = st.tabs(["Result", "Sensors", "What was removed", "Combined series", "Reference", "Exports"])
     with tabs[0]:
         st.write("Read from the file header or the column names. Correct a kind, height or bearing here and the rest of the "
                  "workflow follows. Kinds: WS wind speed, WD direction, T temperature, P pressure, RH humidity, X not used. "
@@ -82,30 +139,58 @@ def render():
 
     st.session_state["mast_export"] = (m, f"{fid}-{hash(str(sensors.to_dict()) + str(s))}") if up else None
     raw = wio.regularise(m.data)
-    with st.sidebar.expander("QC thresholds"):
+    with st.sidebar.expander("Rule limits"):
         q0 = qc.QCConfig()
         qk = {"flatline_n": st.number_input("flatline records", 2, 50, q0.flatline_n),
               "spike_sigma": st.number_input("spike threshold (robust sigma)", 3.0, 20.0, q0.spike_sigma),
-              "max_shear_jump": st.number_input("vertical consistency (m/s)", 1.0, 15.0, q0.max_shear_jump),
               "offset_others_min": st.number_input("dead-sensor test: other anemometer above (m/s)", 0.5, 10.0,
                                                    q0.offset_others_min)}
-    flags, clean = _qc(raw, sensors, qk)
-    log = qc.flag_log(flags, min_records=1)
+    key = f"{fid}-{hash(str(sensors.to_dict()))}"
+    v, taught = _validate(raw, sensors, qk, key)
+
+    with result:
+        _doubtful(v, key)
+        flags, clean, why = v.flags, v.clean, v.log()
+        log = qc.flag_log(flags, min_records=1)
+        st.subheader("Validated data")
+        auto = why[(why["result"] == "removed") & ~why["decided_by"].isin(["suggestion", "AI", "you"])]
+        st.write(f"{auto['hours'].sum():,.0f} sensor hours were removed automatically, each with a reason. Checked with a model that has "
+                 + (f"learned from {taught} of your masts." if taught else "not yet learned from any of your masts. See Teach it your masts."))
+        rec = v.recovery()
+        main = why[why["result"] == "removed"].groupby(["channel", "problem"])["hours"].sum().reset_index().sort_values("hours")
+        main = main.drop_duplicates("channel", keep="last").set_index("channel")["problem"]
+        st.dataframe(pd.DataFrame({"recorded %": rec["raw_valid_%"], "validated %": rec["clean_valid_%"],
+                                   "main problem": main.reindex(rec.index).fillna("none")}).round(1), width="stretch")
+        st.caption("MEASNET asks for at least 90 % valid wind speed and direction over 12 consecutive months. "
+                   "Two sensors at one height can cover for each other: see Combined series.")
 
     with tabs[1]:
-        a, b = st.columns(2)
-        a.subheader("Recovery")
-        a.dataframe(qc.recovery(raw, clean), width="stretch")
-        b.subheader("Flagged records by check")
-        b.dataframe(qc.flag_summary(flags), width="stretch")
-        st.caption("offset: the sensor writes its calibration offset (no signal) while other anemometers turn, "
-                   "a dead cup, cable or analog sensor.")
-        ch = st.selectbox("Channel", [c for c in raw.columns if not c.endswith("_SD")])
+        st.write("Every period that was removed or questioned, with the reason. The same list is in the QC report.")
+        st.dataframe(why[(why["hours"] >= 1)], width="stretch", hide_index=True, height=320)
+        st.caption(f"{(why['hours'] < 1).sum()} more periods are shorter than 1 h. They are in the report.")
+        ch = st.selectbox("Channel", list(rec.index))
         st.plotly_chart(charts.qc_overview(raw[ch], clean[ch], f"{ch}: kept and removed"), width="stretch")
-        st.subheader("QC log (periods of 1 h or more)")
-        st.dataframe(log[log["hours"] >= 1], width="stretch", height=300)
+        with st.expander("Removed records by check"):
+            st.dataframe(qc.flag_summary(flags).fillna(0).astype(int), width="stretch")
 
     merged, rep = merge.merge_redundant(clean, sensors)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf) as xw:
+        why.assign(start=why["start"].astype(str), end=why["end"].astype(str)).to_excel(xw, sheet_name="Validation", index=False)
+        log.assign(start=log["start"].astype(str), end=log["end"].astype(str)).to_excel(xw, sheet_name="QC log", index=False)
+        qc.flag_summary(flags).to_excel(xw, sheet_name="Flag summary")
+        qc.recovery(raw, clean).to_excel(xw, sheet_name="Recovery")
+        sensors.to_excel(xw, sheet_name="Sensor config", index=False)
+        if rep:
+            pd.DataFrame(rep).T.to_excel(xw, sheet_name="Boom merge")
+    cols = [c for c in merged.columns if wio.STD_PATTERN.match(c)]
+    fname = re.sub(r"[^\w-]+", "_", s["name"]).strip("_") or "mast"
+    with result:
+        c = st.columns(2)
+        c[0].download_button("Download validated data for WindPRO", windpro.timeseries_txt(merged, cols), type="primary",
+                             file_name=f"{fname}_clean_timeseries.txt")
+        c[1].download_button("Download QC report", buf.getvalue(), file_name=f"{fname}_QC_report.xlsx")
+
     with tabs[2]:
         if rep:
             st.write("Redundant anemometers combined per record: the boom facing the wind is used, the shadowed one "
@@ -183,8 +268,6 @@ def render():
                      "Use this as a check on the MCP you run in WindPRO.")
 
     with tabs[4]:
-        cols = [c for c in merged.columns if wio.STD_PATTERN.match(c)]
-        fname = re.sub(r"[^\w-]+", "_", s["name"]).strip("_") or "mast"
         pick = st.multiselect("Columns for the WindPRO time series", list(merged.columns), default=cols)
         st.download_button("Clean time series for WindPRO (.txt, tab separated, local time)",
                            windpro.timeseries_txt(merged, pick), file_name=f"{fname}_clean_timeseries.txt")
@@ -200,14 +283,6 @@ def render():
                 st.info(f"No .tab file: {e}.")
         else:
             st.info("No .tab file: the mast has no wind direction column.")
-        buf = io.BytesIO()
-        with pd.ExcelWriter(buf) as xw:
-            log.assign(start=log["start"].astype(str), end=log["end"].astype(str)).to_excel(xw, sheet_name="QC log", index=False)
-            qc.flag_summary(flags).to_excel(xw, sheet_name="Flag summary")
-            qc.recovery(raw, clean).to_excel(xw, sheet_name="Recovery")
-            sensors.to_excel(xw, sheet_name="Sensor config", index=False)
-            if rep:
-                pd.DataFrame(rep).T.to_excel(xw, sheet_name="Boom merge")
         st.download_button("QC report (.xlsx: log, summary, recovery, sensor config)", buf.getvalue(),
                            file_name=f"{fname}_QC_report.xlsx")
         st.caption("WindPRO: Meteo object > Import > generic ASCII, map each column once and save the import filter.")

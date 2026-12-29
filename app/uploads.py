@@ -41,6 +41,12 @@ def upload(label: str, slot: str, **kw):
     return kept
 
 
+def on_own_computer() -> bool:
+    """True when the app runs on the computer it is viewed on. Real masts are stored only then, never on a public demo."""
+    host = (st.context.headers.get("Host") or "").split(":")[0].lower()
+    return host in ("localhost", "127.0.0.1", "")
+
+
 def file_id(files) -> str:
     """Changes when the content changes, so edits made for one file are never applied to the next."""
     if not files:
