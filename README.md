@@ -17,10 +17,12 @@ the slow, error-prone work on either side of it:
                                   -> ERA5 reference fetch and screening (r2, time-zone lag) -> WindPRO-ready time
                                   series txt and WAsP .tab
     2. WindPRO results to EYA     PARK "Result to file" export -> loss and uncertainty cascade per WTG -> P50/P75/P90
-                                  and PLF per WTG and per phase -> Excel appendix with live formulas -> layout and
+                                  and PLF per WTG and per phase -> Excel report tables (site, phases, power curve
+                                  chart, UTM coordinates, logo, A4 print pages) with live formulas -> layout and
                                   result QA -> AI-drafted report sections with the numeric guardrail
     3. Check an existing appendix finds mislabelled P tables, hard-coded capacity constants, formula ranges that miss
-                                  rows and uncertainty inputs, in any EYA workbook built the usual way
+                                  rows, columns that differ from the WindPRO export and uncertainty inputs, in any
+                                  EYA workbook built the usual way
     4. Resource and yield         the single-mast WRA/EYA engine below (V1), for quick screening and teaching
 
 An AI agent can run workflows 1 and 2 for you. It chooses the next check, runs the tested functions, explains problems such

@@ -2,7 +2,8 @@
 
 Output columns (one row per WTG):
     label, phase, easting, northing, longitude, latitude, elevation, hub_height,
-    free_ws, gross_mwh, wake_pct, park_mwh
+    free_ws, gross_mwh, wake_pct, park_mwh, utm_zone
+Exports with only longitude and latitude also get UTM easting and northing.
 gross_mwh is the wake-free yield; park_mwh the wake-reduced PARK result.
 WindPRO writes Result (with wake) and Efficiency, so gross = Result / Efficiency.
 """
@@ -14,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..geo import to_utm
 from ..ingest.mast_file import _bytes, decode
 
 ALIASES = {
@@ -78,28 +80,54 @@ def _coord(v):
     return -x if m.group(2) in ("S", "W") else x
 
 
-def read_table(source) -> pd.DataFrame:
+def is_export(grid: pd.DataFrame) -> bool:
+    """True for a WindPRO result sheet: a label column with Result and Efficiency."""
+    h = _find_header_row(grid)
+    return h is not None and {"result", "efficiency"} <= {_norm(v) for v in grid.iloc[h]}
+
+
+def read_grid(source) -> pd.DataFrame:
+    """The sheet or text file exactly as exported, one cell per column, no header."""
     name = getattr(source, "name", str(source)).lower()
     if name.endswith((".xlsx", ".xlsm", ".xls")):
-        # the results are often not on the first sheet
+        # the results are often not on the first sheet; an appendix workbook also holds the raw export, which has more in it
         sheets = pd.read_excel(source, header=None, sheet_name=None)
-        raw = next((s for s in sheets.values() if _find_header_row(s) is not None), None)
-        if raw is None:
+        found = [(s, _find_header_row(s)) for s in sheets.values()]
+        found = [(s, h) for s, h in found if h is not None]
+        if not found:
             raise ValueError("No results table found on any sheet (" + ", ".join(sheets) + "). It needs a header row with a label "
                              "column and Result + Efficiency, or Gross + Wake loss.")
-    else:
-        text = decode(_bytes(source)[0])
-        if not text.strip():
-            raise ValueError("the file is empty")
-        sep = "\t" if text.count("\t") > text.count(";") and text.count("\t") > text.count(",") else (";" if text.count(";") > text.count(",") else ",")
-        rows = [l.rstrip("\r").split(sep) for l in text.splitlines() if l.strip()]
-        width = max(len(r) for r in rows)
-        raw = pd.DataFrame([r + [None] * (width - len(r)) for r in rows])   # header lines are ragged
+        return next((s for s in sheets.values() if is_export(s)), found[0][0])
+    text = decode(_bytes(source)[0])
+    if not text.strip():
+        raise ValueError("the file is empty")
+    sep = "\t" if text.count("\t") > text.count(";") and text.count("\t") > text.count(",") else (";" if text.count(";") > text.count(",") else ",")
+    rows = [l.rstrip("\r").split(sep) for l in text.splitlines() if l.strip()]
+    width = max(len(r) for r in rows)
+    return pd.DataFrame([r + [None] * (width - len(r)) for r in rows])   # header lines are ragged
+
+
+def _stated_zone(grid: pd.DataFrame, h: int) -> str | None:
+    """'44N' from a title line such as 'UTM (north)-WGS84 Zone: 44'."""
+    t = " ".join(str(v) for v in grid.iloc[:h + 2].to_numpy().ravel() if pd.notna(v))
+    m = re.search(r"UTM.{0,40}?zone\s*:?\s*(\d{1,2})\s*([NS]\b)?", t, re.I)
+    if not m:
+        return None
+    south = (m.group(2) or "").upper() == "S" or re.search(r"UTM\s*\(?\s*south", t, re.I)
+    return f"{int(m.group(1))}{'S' if south else 'N'}"
+
+
+def read_table(source) -> pd.DataFrame:
+    return table(read_grid(source))
+
+
+def table(raw: pd.DataFrame) -> pd.DataFrame:
     h = _find_header_row(raw) or 0
     df = raw.iloc[h + 1:].copy()
     df.columns = [_norm(c) for c in raw.iloc[h]]
-    df = df.loc[:, ~pd.Index(df.columns).duplicated()]
-    return df.dropna(how="all")
+    df = df.loc[:, ~pd.Index(df.columns).duplicated()].dropna(how="all")
+    df.attrs["utm_zone"] = _stated_zone(raw, h)
+    return df
 
 
 def standardise(df: pd.DataFrame, phase_pattern: str = r"_P(\d+)_") -> pd.DataFrame:
@@ -139,6 +167,12 @@ def standardise(df: pd.DataFrame, phase_pattern: str = r"_P(\d+)_") -> pd.DataFr
     if missing:
         raise ValueError(f"Could not derive {missing}; need Result + Efficiency, or Gross + Wake columns. "
                          f"The file has: {', '.join(str(c) for c in df.columns if str(c) not in ('', 'nan'))[:300]}")
+    zone = df.attrs.get("utm_zone")
+    if not {"easting", "northing"} <= set(out) and {"longitude", "latitude"} <= set(out) \
+            and out[["longitude", "latitude"]].notna().all().all():
+        out["easting"], out["northing"], zone = to_utm(out["longitude"], out["latitude"])
+    if zone and "easting" in out:
+        out["utm_zone"] = zone
     return out.reset_index(drop=True)
 
 

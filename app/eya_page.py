@@ -22,6 +22,11 @@ def _read(upload, pattern):
     return park.read(upload if upload is not None else DATA / "sample_park_result.txt", pattern)
 
 
+@st.cache_data
+def _grid(upload):
+    return park.read_grid(upload if upload is not None else DATA / "sample_park_result.txt")
+
+
 def defaults(up) -> dict:
     """Turbine details for the sidebar: from the export when it has them, so a real layout does not start on demo values."""
     v = {"site": "Demo site", "turbine": "Generic 5.0 MW", "rated": 5.0, "rotor": 170.0, "hub": 140.0}
@@ -79,7 +84,8 @@ def render():
         rotor = st.number_input("Rotor diameter (m)", 50.0, 300.0, v["rotor"])
         hub = st.number_input("Hub height (m)", 50.0, 250.0, v["hub"])
         rho = st.number_input("Site air density (kg/m3)", 1.0, 1.3, 1.140, 0.001, format="%.3f")
-        pc_up = st.file_uploader("Power curve (optional: wind speed, power, ct)", type=["csv", "txt", "xlsx"])
+        pc_up = uploads.upload("Power curve (optional: wind speed, power, ct)", "eya_curve_file", type=["csv", "txt", "xlsx"])
+        logo = uploads.upload("Company logo for the Excel (optional)", "eya_logo_file", type=["png", "jpg", "jpeg"])
     try:
         re.compile(pattern)
         if re.compile(pattern).groups != 1:
@@ -128,6 +134,8 @@ def render():
             pc_max = pc["power_kw"].max() / 1000
         except Exception as e:
             st.error(f"Could not read the power curve. {e}")
+    elif up is None:
+        pc = powercurve.curve_table(DATA / "power_curves" / "Generic_5.0MW_D170.csv")
     findings = qa.check_layout(d, rotor_d=rotor, wind_axis_deg=axis, along_d=along, cross_d=cross, hub_height=hub,
                                rated_mw=rated, power_curve_max_mw=pc_max)
 
@@ -190,8 +198,19 @@ def render():
             st.markdown(n.text)
     with t[4]:
         n = st.session_state.get(f"eya_text_{fid}")
-        st.download_button("EYA appendix (.xlsx, live formulas, phase sheets, QA, draft text)",
-                           excel.build(d, inp, qa=findings, narrative=n.text if n else "", power_curve=pc),
-                           file_name=f"{site.replace(' ', '_')}_EYA_appendix.xlsx")
-        st.caption("Every cell is a formula over the WindPRO inputs, as in the hand-built appendix, so it can be audited "
-                   "and edited in Excel. The P-table labels are formulas too, so they cannot drift from the AEP rows.")
+        with_export = st.checkbox("Include the WindPRO export as a sheet", True,
+                                  help="The export can contain folder paths from the computer that ran WindPRO.")
+        internal = st.checkbox("Include internal sheets (QA checks and draft text)", False,
+                               help="For your own review. Leave off for the copy that goes to the client.")
+        if pc is None:
+            st.info("Add a power curve in the sidebar to get the Power Curve sheet with its chart.")
+        try:
+            book = excel.build(d, inp, qa=findings if internal else None, narrative=n.text if n and internal else "",
+                               power_curve=pc, source=_grid(up) if with_export else None, logo=logo.getvalue() if logo else None)
+        except OSError:                   # Pillow: not a picture
+            st.error("Could not read the logo. Use a PNG or JPG picture.")
+            return
+        st.download_button("EYA report tables (.xlsx)", book, file_name=f"{re.sub(r'[^A-Za-z0-9_-]+', '_', site) or 'EYA'}_EYA.xlsx")
+        st.caption("The first sheet covers the whole site, then one sheet per phase, the power curve and the WindPRO export. "
+                   "Change losses, uncertainty (N9) or the capacity basis (V11) on the first sheet and every sheet follows. "
+                   "To get the report pages, print or save the first sheet as PDF: the AEP table and the P table come out on A4.")

@@ -36,7 +36,7 @@ You need about 15 minutes. Nothing here costs money.
 
 ## 2. Get the code
 
-Either unzip windscope_v3_1.zip into your Documents folder (double-click the zip), or clone it:
+Either unzip windscope_v3_2.zip into your Documents folder (double-click the zip), or clone it:
 
     cd ~/Documents
     git clone https://github.com/sai0803/WindScope.git windscope

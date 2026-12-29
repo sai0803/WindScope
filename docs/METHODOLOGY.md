@@ -122,6 +122,9 @@ Gross and wake loss per WTG come from the WindPRO PARK result (gross = result / 
 multiplicatively: D = product of (1 - loss_i). Array loss = 1 - (1 - wake) D. Net P50 = gross (1 - array loss).
 PLF = net / (rated MW x 8766 h). With total uncertainty sigma in % of energy, P_x = NORMINV(1 - x, P50, sigma P50),
 so P90 = P50 (1 - 1.2816 sigma). The Excel appendix writes these as live formulas so a reviewer can trace each cell.
+Phase sheets link to the losses, uncertainty and capacity basis on the first sheet. The basis and the hours sit in column V,
+outside the printed area. When the export has only longitude and latitude, easting and northing are computed with the
+Krueger series (WGS84 UTM, one zone for the whole site), which agrees with pyproj to less than a millimetre.
 
 ## Layout and result QA
 Spacing is checked with an ellipse, 7 rotor diameters along the prevailing wind axis and 5 across. Wake loss outliers
@@ -132,4 +135,6 @@ flagged. Duplicate labels, missing values, hub heights that differ from the stat
 ## Workbook checker
 For an existing appendix the checker compares the WTG labels of the AEP table and the P table row by row, looks for
 hard-coded capacity x hours constants in formulas, checks that every formula range over the WTG table covers all its
-rows, and reports the uncertainty input. These are the faults that survive copy-paste between projects.
+rows, and reports the uncertainty input. When the workbook also holds the WindPRO export, elevation, gross, wake and wind
+speed are compared with it per turbine; a column with the same values in another order is reported as pasted against the
+wrong turbines. These are the faults that survive copy-paste between projects.

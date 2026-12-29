@@ -133,7 +133,7 @@ def test_edited_losses_reach_the_workbook():
     from windscope.evals.scorecard import simulate
     ag = simulate(c, standin.RulesClient(), "rules")
     sh = openpyxl.load_workbook(io.BytesIO(ag.ws.files["EYA_appendix.xlsx"])).worksheets[0]
-    assert sh["B12"].value == "Availability" and sh["C12"].value == 5.0 and sh["N10"].value == pytest.approx(0.12)
+    assert sh["B11"].value == "Availability" and sh["C11"].value == 5.0 and sh["N9"].value == pytest.approx(0.12)
 
 
 # ---- the loop

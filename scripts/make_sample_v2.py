@@ -132,7 +132,7 @@ def flawed_appendix():
     last = first + len(d) - 1
     for r in range(first + 20, last + 1):              # P-table labels shifted by one after a paste
         ws[f"M{r}"] = d["label"].iloc[min(r - first + 1, len(d) - 1)]
-    ws["K13"] = f"=SUM(F{first}:F{last - 3})/1000"     # gross total misses the last 3 WTGs
+    ws["K12"] = f"=SUM(F{first}:F{last - 3})/1000"     # gross total misses the last 3 WTGs
     for r in range(first, last + 1):
         ws[f"J{r}"] = f"=I{r}*100/(5*8766)"
     wb.save(OUT / "sample_appendix_flawed.xlsx")
