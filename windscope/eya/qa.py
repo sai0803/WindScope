@@ -14,6 +14,7 @@ import re
 import numpy as np
 import pandas as pd
 
+from . import park
 from .park import has_coordinates
 
 
@@ -123,10 +124,57 @@ def _find_table(ws) -> tuple[int, dict] | None:
     return None
 
 
+# column in the AEP table, field in the WindPRO export, largest difference that is only rounding
+COMPARED = [("elevation", "elevation", 1.0, "m"), ("gross", "gross_mwh", 5.0, "MWh"), ("wake", "wake_pct", 0.06, "%"),
+            ("mean free wind", "free_ws", 0.02, "m/s")]
+
+
+def _export_in(wb) -> pd.DataFrame | None:
+    """The WindPRO result sheet inside the workbook, one row per label, if there is one."""
+    for ws in wb.worksheets:
+        grid = pd.DataFrame(list(ws.values))
+        if len(grid) and park.is_export(grid):
+            try:
+                return park.standardise(park.table(grid)).drop_duplicates("label").set_index("label")
+            except ValueError:
+                continue
+    return None
+
+
+def _against_export(ws, hdr: int, rows: list, labels: list, export: pd.DataFrame) -> list:
+    """Table values that differ from the WindPRO export for the same turbine."""
+    out = []
+    for name, col, tol, unit in COMPARED:
+        c = next((c for c in range(1, min(ws.max_column, 40) + 1)
+                  if str(ws.cell(hdr, c).value or "").strip().lower().startswith(name)), None)
+        if c is None or col not in export:
+            continue
+        t = pd.DataFrame({"row": rows, "label": [str(x).strip() for x in labels], "here": [ws.cell(r, c).value for r in rows]})
+        t = t[t["here"].map(lambda v: isinstance(v, (int, float)))]
+        t["export"] = t["label"].map(export[col])
+        t = t.dropna()
+        if t.empty:
+            continue
+        gap = (t["here"] - t["export"]).abs().astype(float)
+        bad = t[gap > tol]
+        if bad.empty:
+            continue
+        w = t.loc[gap.idxmax()]
+        a, b = np.sort(t["here"].to_numpy(float)), np.sort(t["export"].to_numpy(float))
+        moved = len(bad) > 1 and np.mean(np.abs(a - b) <= tol) > 0.95
+        out.append(_f("error" if moved else "warning", "differs from WindPRO export", ws.title,
+                      f"{ws.cell(hdr, c).value.strip()}: {len(bad)} of {len(t)} rows differ from the export sheet for the same turbine. "
+                      f"Largest at row {w['row']}, {w['label']}: {w['here']:g} here, {w['export']:g} {unit} in the export. "
+                      + ("The column holds the same values in a different order, so it was pasted against the wrong turbines."
+                         if moved else "Confirm where this column came from.")))
+    return out
+
+
 def check_workbook(file) -> pd.DataFrame:
     import openpyxl
     wb = openpyxl.load_workbook(file, data_only=False)
     out = []
+    export = _export_in(wb)
     pc_max = None
     for ws in wb.worksheets:
         if "power curve" in ws.title.lower():
@@ -158,6 +206,8 @@ def check_workbook(file) -> pd.DataFrame:
                           "so they are reported under the wrong turbine name."))
         if len(set(a)) != len(a):
             out.append(_f("error", "duplicate label", ws.title, f"{len(a) - len(set(a))} duplicate WTG labels"))
+        if export is not None:
+            out += _against_export(ws, hdr, rows, a, export)
         # formulas: hard-coded capacity basis and inconsistent ranges
         consts, ranges = set(), []
         for row in ws.iter_rows(min_row=1, max_row=ws.max_row):

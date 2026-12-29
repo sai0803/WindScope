@@ -17,7 +17,8 @@ def render():
         up = uploads.upload("Appendix workbook (.xlsx)", "appendix_file", type=["xlsx", "xlsm"])
     st.write("Checks every sheet with a per-WTG table: P50/P75/P90 rows labelled with a different turbine than the AEP "
              "row they are computed from, duplicate labels, summary formulas whose ranges miss turbines, capacity and "
-             "hours typed inside formulas (compared with the Power Curve sheet), and the uncertainty input used.")
+             "hours typed inside formulas (compared with the Power Curve sheet), and the uncertainty input used. If the workbook "
+             "also holds the WindPRO export, elevation, gross, wake and wind speed are compared with it turbine by turbine.")
     if up is None:
         st.caption("Showing a synthetic appendix with three planted faults (mislabelled P table, a short formula range, a hard-coded capacity constant). Upload your own workbook in the sidebar; "
                    "it is read in memory and not stored.")
