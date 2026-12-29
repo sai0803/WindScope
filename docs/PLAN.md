@@ -15,6 +15,10 @@ only calls tested functions; every number shown to the user comes from code, nev
    mast ingest and QC -> WindPRO exports; WindPRO results -> Excel appendix, QA, AI draft text;
    checker for existing appendices
 
+7. V3: AI analyst agent                                      done; model score pending
+   agent with engineer approval enforced in code, 50-case scorecard with a no-AI baseline
+   next: document assistant with page citations over public guidelines, then a Model Context Protocol server
+
 ## AI analytics layer (phase 4)
 
 Chosen because each one maps to a real pain point in WRA/EYA work, so it is defensible in an interview.

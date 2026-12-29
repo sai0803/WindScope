@@ -12,7 +12,7 @@ anomaly detection on SCADA, ML gap filling, a tool-calling analyst assistant and
 WindScope does not try to replace WindPRO or WAsP. Flow and wake modelling stay in WindPRO. WindScope takes over
 the slow, error-prone work on either side of it:
 
-    1. Mast data to WindPRO       raw NRG SymphoniePRO export -> sensor table from the file header -> QC (range,
+    1. Mast data to WindPRO       raw mast file (NRG, CSV, Excel) -> sensor table from the file header -> QC (range,
                                   flatline, spike, vertical, dead-sensor offset) -> mast-shadow boom merge -> QC log
                                   -> ERA5 reference fetch and screening (r2, time-zone lag) -> WindPRO-ready time
                                   series txt and WAsP .tab
@@ -22,6 +22,10 @@ the slow, error-prone work on either side of it:
     3. Check an existing appendix finds mislabelled P tables, hard-coded capacity constants, formula ranges that miss
                                   rows and uncertainty inputs, in any EYA workbook built the usual way
     4. Resource and yield         the single-mast WRA/EYA engine below (V1), for quick screening and teaching
+
+An AI agent can run workflows 1 and 2 for you. It chooses the next check, runs the tested functions, explains problems such
+as a dead anemometer or a wrong time zone, and stops for the engineer's decision. It cannot change data or assumptions
+itself: approvals are enforced in code. A 50-case scorecard measures how often it is right. See docs/AGENT.md.
 
 Design rule: every engineering number comes from hand-written, tested code. The LLM chooses which tested function to
 call and explains the result; a numeric guardrail rejects any number in its text that the tools did not return.
@@ -64,9 +68,12 @@ ANTHROPIC_API_KEY switches to Claude. Everything else runs without a key.
     windscope/ai/llm.py        provider switch: Groq (free, default) or Anthropic, one request shape for both
     windscope/ai/narrative.py  report summary generation, checked and regenerated on failure
     windscope/ai/guardrail.py  number extraction and precision-aware matching
+    windscope/agent/           the agent: diagnostics, tools with approval rules, loop, no-AI stand-in rules
+    windscope/evals/           50-case scorecard: python -m windscope.evals --rules
     streamlit_app.py, app/     dashboard, one page per workflow
     scripts/                   synthetic sample data generators
-    docs/RUN_LOCALLY.md        step-by-step setup on a Mac, free Groq key
+    docs/RUN_LOCALLY.md        step-by-step setup on Windows or a Mac, free Groq key
+    docs/AGENT.md              how the agent and the scorecard work
     docs/METHODOLOGY.md        methods, one section per topic (also the assistant's retrieval corpus)
 
 ## Validation
@@ -85,6 +92,8 @@ ANTHROPIC_API_KEY switches to Claude. Everything else runs without a key.
 
     Excel appendix formulas               evaluated with pycel             equal to the Python cascade
     Workbook checker                       seeded faults in a synthetic appendix are all found
+
+    Agent scorecard, stand-in rules       48 of 50 cases (baseline without AI; the model has not been scored yet)
 
 AI tests use a fake client, so the suite runs offline and free.
 

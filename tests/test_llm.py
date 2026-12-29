@@ -15,6 +15,7 @@ class FakePost:
 
     def __call__(self, url, payload, headers):
         assert url == llm.GROQ_URL and headers["Authorization"] == "Bearer k"
+        assert headers["User-Agent"].startswith("WindScope")       # Groq blocks Python's default client name
         self.payloads.append(json.loads(json.dumps(payload)))
         return self.replies.pop(0)
 

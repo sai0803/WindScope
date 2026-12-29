@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..ingest.mast_file import _bytes, decode
+
 ALIASES = {
     "label": ["user label", "label", "wtg", "name", "site name", "id"],
     "easting": ["easting", "east", "x", "utm east"],
@@ -28,6 +30,9 @@ ALIASES = {
     "gross_mwh": ["gross aep", "gross", "gross_mwh", "result free", "free wtgs result"],
     "wake_pct": ["wake loss", "wake", "wake_pct", "wake loss [%]"],
     "phase": ["phase", "group"],
+    "turbine": ["type-generator", "type", "turbine type", "wtg type"],
+    "rated_kw": ["power, rated", "rated power"],
+    "rotor_d": ["rotor diameter"],
 }
 
 
@@ -37,12 +42,29 @@ def _norm(s) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def _find_header_row(raw: pd.DataFrame) -> int:
+def _find_header_row(raw: pd.DataFrame) -> int | None:
     for i in range(min(len(raw), 40)):
         vals = {_norm(v) for v in raw.iloc[i].tolist() if pd.notna(v)}
-        if vals & {"label", "user label", "site name", "wtg"} and (vals & {"result", "gross aep", "gross", "free mean wind speed", "mean free wind speed"}):
+        if vals & {"label", "user label", "site name", "wtg", "name", "id"} and (vals & {"result", "result-park", "gross aep", "gross", "gross_mwh", "park_mwh", "free mean wind speed", "mean free wind speed"}):
             return i
-    return 0
+    return None
+
+
+def _numbers(s: pd.Series) -> pd.Series:
+    """Numbers written as 21543.2, 21,543.2 or 21543,2 (decimal comma)."""
+    if pd.api.types.is_numeric_dtype(s):
+        return s
+    t = s.map(lambda v: v if v is None or isinstance(v, (int, float)) else str(v).strip().strip('"').rstrip("%").strip())
+    txt = t[t.map(lambda v: isinstance(v, str) and "," in v)]
+    if len(txt):
+        thousands = txt.str.match(r"^-?\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?$").all()
+        fix = (lambda v: v.replace(",", "")) if thousands else (lambda v: v.replace(".", "").replace(",", "."))
+        t = t.map(lambda v: fix(v) if isinstance(v, str) and "," in v else v)
+    return pd.to_numeric(t, errors="coerce")
+
+
+def has_coordinates(d: pd.DataFrame) -> bool:
+    return any({a, b} <= set(d) and d[[a, b]].notna().all().all() for a, b in (("easting", "northing"), ("longitude", "latitude")))
 
 
 def _coord(v):
@@ -59,15 +81,21 @@ def _coord(v):
 def read_table(source) -> pd.DataFrame:
     name = getattr(source, "name", str(source)).lower()
     if name.endswith((".xlsx", ".xlsm", ".xls")):
-        raw = pd.read_excel(source, header=None, sheet_name=0)
+        # the results are often not on the first sheet
+        sheets = pd.read_excel(source, header=None, sheet_name=None)
+        raw = next((s for s in sheets.values() if _find_header_row(s) is not None), None)
+        if raw is None:
+            raise ValueError("No results table found on any sheet (" + ", ".join(sheets) + "). It needs a header row with a label "
+                             "column and Result + Efficiency, or Gross + Wake loss.")
     else:
-        text = source.read() if hasattr(source, "read") else Path(source).read_text(errors="replace")
-        text = text.decode("utf-8", "replace") if isinstance(text, bytes) else text
+        text = decode(_bytes(source)[0])
+        if not text.strip():
+            raise ValueError("the file is empty")
         sep = "\t" if text.count("\t") > text.count(";") and text.count("\t") > text.count(",") else (";" if text.count(";") > text.count(",") else ",")
         rows = [l.rstrip("\r").split(sep) for l in text.splitlines() if l.strip()]
         width = max(len(r) for r in rows)
         raw = pd.DataFrame([r + [None] * (width - len(r)) for r in rows])   # header lines are ragged
-    h = _find_header_row(raw)
+    h = _find_header_row(raw) or 0
     df = raw.iloc[h + 1:].copy()
     df.columns = [_norm(c) for c in raw.iloc[h]]
     df = df.loc[:, ~pd.Index(df.columns).duplicated()]
@@ -85,8 +113,8 @@ def standardise(df: pd.DataFrame, phase_pattern: str = r"_P(\d+)_") -> pd.DataFr
     for c in out.columns:
         if c in ("longitude", "latitude"):
             out[c] = out[c].map(_coord)
-        elif c not in ("label", "phase"):
-            out[c] = pd.to_numeric(out[c], errors="coerce")
+        elif c not in ("label", "phase", "turbine"):
+            out[c] = _numbers(out[c])
     out = out[out["label"].notna() & (out["label"].astype(str).str.strip() != "")]
     out = out[~out["label"].astype(str).str.lower().isin(["label", "time:", "[m]"])]
     out = out.dropna(subset=[c for c in ("free_ws", "park_mwh", "gross_mwh") if c in out], how="all")
@@ -104,9 +132,13 @@ def standardise(df: pd.DataFrame, phase_pattern: str = r"_P(\d+)_") -> pd.DataFr
     if "phase" not in out:
         ph = out["label"].str.extract(phase_pattern, expand=False)
         out["phase"] = ("P" + ph).where(ph.notna(), "All")
+    out["phase"] = out["phase"].fillna("All").astype(str)
+    if out.empty:
+        raise ValueError("The table has a header but no turbine rows with numbers")
     missing = [c for c in ("gross_mwh", "wake_pct") if c not in out]
     if missing:
-        raise ValueError(f"Could not derive {missing}; need Result + Efficiency, or Gross + Wake columns")
+        raise ValueError(f"Could not derive {missing}; need Result + Efficiency, or Gross + Wake columns. "
+                         f"The file has: {', '.join(str(c) for c in df.columns if str(c) not in ('', 'nan'))[:300]}")
     return out.reset_index(drop=True)
 
 
