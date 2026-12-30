@@ -1,12 +1,14 @@
 import numpy as np
 import pandas as pd
 import pytest
-from windscope import io, qc, resource
+from windscope import io, qc
+from windscope.ingest import mast_file
 
 
 @pytest.fixture(scope="module")
 def mast(root):
-    raw = io.regularise(io.load_csv(root / "data" / "sample_mast.csv"))
+    df = mast_file.read(root / "data" / "sample_symphonie_export.txt").data
+    raw = io.regularise(df.drop(columns="WS_120_SSE").rename(columns={"WS_120_NNW": "WS_120"}))
     flags = qc.run_qc(raw)
     return raw, flags, qc.apply_flags(raw, flags)
 
@@ -38,19 +40,3 @@ def test_spike_detects_out_and_back():
     s.iloc[100] = 30
     f = qc.flag_spike(s, 6)
     assert f.iloc[100] and f.sum() == 1
-
-
-def test_sector_assignment():
-    wd = pd.Series([0, 14.9, 15, 344.9, 345, 250])
-    assert resource.sector_of(wd, 12).tolist() == [0, 0, 1, 11, 0, 8]
-
-
-def test_rose_sums_to_100(mast):
-    _, _, clean = mast
-    assert resource.wind_rose(clean.WS_120, clean.WD_118).values.sum() == pytest.approx(100)
-
-
-def test_momm_equals_mean_for_uniform_data():
-    idx = pd.date_range("2025-01-01", "2025-12-31 23:50", freq="10min")
-    s = pd.Series(7.0, index=idx)
-    assert resource.long_term_mean_of_monthly_means(s) == pytest.approx(7.0)

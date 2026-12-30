@@ -1,18 +1,13 @@
-"""QA checks before an EYA goes to the client.
+"""Checks on the WindPRO results before they go into the EYA: labels, spacing, outliers, capacity basis.
 
-Two entry points:
-- check_layout(wtg, ...): checks on the per-WTG results (labels, spacing, outliers, capacity basis).
-- check_workbook(file): scans an existing appendix workbook built by hand and finds the
-  errors that slip through review: P-table labels not matching the AEP table,
-  hard-coded capacity in formulas, formula ranges that stop at different rows.
 Each finding has a severity (error / warning / info), the check name, the item and a detail line.
 """
 from __future__ import annotations
 
-import re
-
 import numpy as np
 import pandas as pd
+
+from .park import has_coordinates
 
 
 def _f(sev, check, item, detail):
@@ -65,7 +60,7 @@ def check_layout(d: pd.DataFrame, rotor_d: float | None = None, wind_axis_deg: f
         if c in d:
             for lab in d.loc[d[c].isna(), "label"]:
                 out.append(_f("error", "missing value", lab, f"{c} is empty"))
-    if rotor_d and (({"easting", "northing"} <= set(d)) or ({"longitude", "latitude"} <= set(d))):
+    if rotor_d and has_coordinates(d):
         sv = spacing_violations(d, rotor_d, wind_axis_deg, along_d, cross_d)
         for r in sv.itertuples():
             out.append(_f("warning", f"spacing {along_d:g}D x {cross_d:g}D", f"{r.wtg_a} / {r.wtg_b}",
@@ -78,7 +73,8 @@ def check_layout(d: pd.DataFrame, rotor_d: float | None = None, wind_axis_deg: f
                 out.append(_f("warning", "wake outlier", lab, f"wake {w:.2f} % vs median {d['wake_pct'].median():.2f} %"))
     if {"free_ws", "gross_mwh"} <= set(d) and len(d) >= 8:
         ok = d[["free_ws", "gross_mwh"]].dropna()
-        b, a = np.polyfit(ok["free_ws"], ok["gross_mwh"], 1)
+        # without a spread of wind speeds there is no trend to compare with
+        b, a = np.polyfit(ok["free_ws"], ok["gross_mwh"], 1) if len(ok) > 2 and ok["free_ws"].std() > 1e-6 else (0.0, ok["gross_mwh"].mean())
         resid = d["gross_mwh"] - (a + b * d["free_ws"])
         z = _robust_z(resid)
         for lab, zz, g, ws in zip(d["label"], z, d["gross_mwh"], d["free_ws"]):
@@ -102,97 +98,4 @@ def check_layout(d: pd.DataFrame, rotor_d: float | None = None, wind_axis_deg: f
                       "State the basis in the report."))
     if not out:
         out.append(_f("info", "layout", "all", "No issues found"))
-    return pd.DataFrame(out)
-
-
-# ---------------------------------------------------------------- workbook checker
-
-def _find_table(ws) -> tuple[int, dict] | None:
-    """Locate the per-WTG table: the row where 'Site Name' appears at least twice."""
-    for r in range(1, min(ws.max_row, 60) + 1):
-        hits = {}
-        for c in range(1, min(ws.max_column, 40) + 1):
-            v = ws.cell(r, c).value
-            if isinstance(v, str) and v.strip().lower().startswith("site name"):
-                hits[c] = v
-        if len(hits) >= 2:
-            return r, hits
-    return None
-
-
-def check_workbook(file) -> pd.DataFrame:
-    import openpyxl
-    wb = openpyxl.load_workbook(file, data_only=False)
-    out = []
-    pc_max = None
-    for ws in wb.worksheets:
-        if "power curve" in ws.title.lower():
-            vals = [ws.cell(r, 2).value for r in range(1, ws.max_row + 1)]
-            nums = [v for v in vals if isinstance(v, (int, float))]
-            if nums:
-                pc_max = max(nums)
-                pc_max = pc_max / 1000 if pc_max > 100 else pc_max   # kW or MW
-    for ws in wb.worksheets:
-        t = _find_table(ws)
-        if not t:
-            continue
-        hdr, hits = t
-        c1, c2 = sorted(hits)[:2]
-        start = hdr + 1
-        while start <= ws.max_row and not isinstance(ws.cell(start, c1).value, str):
-            start += 1
-        rows = [r for r in range(start, ws.max_row + 1) if ws.cell(r, c1).value not in (None, "")]
-        if not rows:
-            continue
-        a = [ws.cell(r, c1).value for r in rows]
-        b = [ws.cell(r, c2).value for r in rows]
-        mism = [(r, x, y) for r, x, y in zip(rows, a, b) if isinstance(y, str) and not y.startswith("=") and x != y]
-        if mism:
-            r0, x0, y0 = mism[0]
-            out.append(_f("error", "P-table labels", ws.title,
-                          f"{len(mism)} of {len(rows)} rows have a different WTG label in the P50/P75/P90 table than in "
-                          f"the AEP table (first at row {r0}: {x0} vs {y0}). The P-values are computed from the AEP row, "
-                          "so they are reported under the wrong turbine name."))
-        if len(set(a)) != len(a):
-            out.append(_f("error", "duplicate label", ws.title, f"{len(a) - len(set(a))} duplicate WTG labels"))
-        # formulas: hard-coded capacity basis and inconsistent ranges
-        consts, ranges = set(), []
-        for row in ws.iter_rows(min_row=1, max_row=ws.max_row):
-            for cell in row:
-                v = cell.value
-                if isinstance(v, str) and v.startswith("="):
-                    for m in re.finditer(r"\(\s*([\d.]+)\s*\*\s*(8760|8766)\s*\)", v):
-                        consts.add((float(m.group(1)), int(m.group(2))))
-                    if cell.row < start:
-                        for m in re.finditer(r"([A-Z]+)(\d+):([A-Z]+)(\d+)", v):
-                            ranges.append((cell.coordinate, int(m.group(2)), int(m.group(4))))
-        for cap, hrs in sorted(consts):
-            msg = f"Formulas divide by ({cap:g}*{hrs}): capacity and hours are typed inside formulas, not referenced."
-            sev = "info"
-            if pc_max and abs(pc_max - cap) > 0.01:
-                msg += f" The Power Curve sheet peaks at {pc_max:g} MW; confirm the PLF basis."
-                sev = "warning"
-            out.append(_f(sev, "hard-coded capacity", ws.title, msg))
-        if ranges:
-            ranges = [x for x in ranges if x[1] >= start - 1]          # only ranges over the WTG table
-        if ranges:
-            ends = pd.Series({c: e for c, s, e in ranges})
-            if ends.nunique() > 1 and ends.min() < rows[-1]:
-                common = ends.mode().iloc[0]
-                odd = ends[ends != common]
-                out.append(_f("warning", "formula ranges", ws.title,
-                              f"Summary formulas stop at different rows: most end at row {common}, but "
-                              + ", ".join(f"{c} ends at {e}" for c, e in odd.items())
-                              + f". Data ends at row {rows[-1]}."))
-            if ends.max() < rows[-1]:
-                out.append(_f("error", "formula ranges", ws.title,
-                              f"Summary formulas end at row {ends.max()} but WTG rows go to {rows[-1]}: turbines left out of totals."))
-        for r in range(1, start):
-            for c in range(1, 20):
-                v = ws.cell(r, c).value
-                if isinstance(v, str) and v.strip().lower() == "uncertainty":
-                    u = ws.cell(r, c + 1).value
-                    out.append(_f("info", "uncertainty", ws.title, f"Total uncertainty input: {u}"))
-    if not out:
-        out.append(_f("info", "workbook", "all", "No appendix table found or no issues found"))
     return pd.DataFrame(out)

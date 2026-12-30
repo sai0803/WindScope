@@ -1,4 +1,27 @@
-# Run WindScope on a Mac (step by step)
+# Run WindScope on your laptop (step by step)
+
+## Windows
+
+1. Install Python 3.12 from https://www.python.org/downloads/ . On the first screen tick "Add python.exe to PATH".
+2. Right-click the WindScope zip, choose Extract All, and open the extracted windscope folder (the one with README.md in it).
+3. Click the address bar of that folder window, type `cmd` and press Enter. A black window opens in the right folder.
+4. Set up, once. Paste these one at a time:
+
+       python -m venv .venv
+       .venv\Scripts\activate
+       pip install -r requirements.txt
+
+5. Free Groq key, once: sign in at https://console.groq.com/keys , click Create API Key, and copy it. Then:
+
+       copy .streamlit\secrets.toml.example .streamlit\secrets.toml
+       notepad .streamlit\secrets.toml
+
+   Replace gsk_... with your key, keep the quotes, save and close. This file never goes to GitHub.
+6. Start the app: `streamlit run streamlit_app.py` . Your browser opens it. Press Ctrl + C in the black window to stop.
+
+Next time do step 3, then `.venv\Scripts\activate`, then step 6.
+
+## Mac
 
 You need about 15 minutes. Nothing here costs money.
 
@@ -12,7 +35,7 @@ You need about 15 minutes. Nothing here costs money.
 
 ## 2. Get the code
 
-Either unzip windscope_v2.zip into your Documents folder (double-click the zip), or clone it:
+Either unzip windscope_v4_1.zip into your Documents folder (double-click the zip), or clone it:
 
     cd ~/Documents
     git clone https://github.com/sai0803/WindScope.git windscope
@@ -53,7 +76,7 @@ This file is git-ignored, so the key never goes to GitHub.
 
     streamlit run streamlit_app.py
 
-Your browser opens http://localhost:8501. Pick a workflow in the left sidebar. Every page starts on the synthetic
+Your browser opens http://localhost:8501. Pick one of the two tools in the left sidebar. Both start on made-up
 demo data; upload your own files in the sidebar. On your own laptop the files stay on your laptop.
 
 To stop the app press Ctrl + C in Terminal. Next time you only need:
@@ -71,7 +94,22 @@ To stop the app press Ctrl + C in Terminal. Next time you only need:
 
 Never upload client files to the public app. Use your laptop for those.
 
+## Moving to a newer version
+
+Your key and everything the model learned from your masts can be kept. The learned masts are in ~/.windscope, outside this folder,
+so there is nothing to do for them. Copy the key from the old folder, for example:
+
+    cp ~/windscope_v4/.streamlit/secrets.toml ~/windscope_v4_1/.streamlit/
+
+## Which files each tool reads
+
+- Mast data: NRG SymphoniePRO text, the older NRG Symphonie Data Retriever text, Windographer or Campbell text, CSV, Excel.
+  Select several monthly files at once to join them. Raw .rld and .rwd files must be exported to text in NRG's software first.
+- If a sensor is not recognised, set its kind and height in the Sensors tab.
+- PARK results: text, CSV or Excel, on any sheet, with a label column and Result + Efficiency or Gross + Wake loss.
+- Power curves: CSV, text or Excel with a wind speed and a power column, in kW, MW or W.
+
 ## Free-tier limits
 
-Groq's free tier allows a limited number of tokens per minute. If the assistant says the rate limit was reached,
-wait a minute and ask again. The app already waits and retries once or twice on its own.
+Groq's free tier allows a limited number of tokens per minute. The app waits and retries on its own. If it still says the limit was
+reached, wait a minute and click again.

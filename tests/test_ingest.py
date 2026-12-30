@@ -1,18 +1,15 @@
-import io
-import json
-
 import numpy as np
 import pandas as pd
 import pytest
 
 from windscope import io as wio, qc
-from windscope.ingest import symphonie, merge, reference
+from windscope.ingest import mast_file, merge
 from windscope.export import windpro
 
 
 @pytest.fixture(scope="module")
 def mast(root):
-    return symphonie.read(root / "data" / "sample_symphonie_export.txt")
+    return mast_file.read(root / "data" / "sample_symphonie_export.txt")
 
 
 def test_header_gives_sensor_config(mast):
@@ -55,55 +52,6 @@ def test_merged_series_removes_shadow_bias(mast):
     m, rep = merge.merge_redundant(clean, mast.sensor_table())
     assert m["WS_120"].mean() > max(clean["WS_120_NNW"].mean(), clean["WS_120_SSE"].mean())
     assert rep["WS_120"]["ratio_b_over_a_clear"] == pytest.approx(1.0, abs=0.01)
-
-
-def test_era5_nodes_and_utc():
-    nodes = reference.era5_grid_nodes(11.02, 78.61)
-    assert (11.0, 78.5) in nodes and (11.0, 78.75) in nodes and len(nodes) == 4
-    idx = pd.DatetimeIndex(["2025-01-01 05:30"])
-    assert reference.to_utc(idx, "UTC+5:30")[0] == pd.Timestamp("2025-01-01 00:00")
-
-
-def test_screening_finds_time_shift(root):
-    ref = wio.load_csv(root / "data" / "sample_reference.csv").loc["2024-10":"2025-12"]
-    site = (ref["WS_100"] * 1.1).resample("10min").ffill()
-    shifted = site.copy()
-    shifted.index = shifted.index + pd.Timedelta("5h30min")     # local time, not converted
-    t = reference.screen(shifted, {"node": ref})
-    assert t.loc["node", "best_lag_h"] in (5, 6)
-    assert reference.lag_warning(t)
-    t2 = reference.screen(site, {"node": ref})
-    assert t2.loc["node", "best_lag_h"] == 0 and t2.loc["node", "r2_hourly"] > 0.99
-
-
-def test_open_meteo_parser_with_fake_response():
-    payload = {"hourly": {"time": ["2025-01-01T00:00", "2025-01-01T01:00"], "wind_speed_100m": [5.0, 6.0],
-                          "wind_direction_100m": [250, 260], "temperature_2m": [24.0, 23.5]}}
-
-    class Resp(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    seen = {}
-
-    def opener(url, timeout):
-        seen["url"] = url
-        return Resp(json.dumps(payload).encode())
-
-    df = reference.fetch_open_meteo(11.0, 78.5, "2025-01-01", "2025-01-01", opener=opener)
-    assert df["WS_100"].tolist() == [5.0, 6.0] and "models=era5" in seen["url"]
-
-
-def test_wasp_tab_roundtrip():
-    rng = np.random.default_rng(0)
-    ws = pd.Series(rng.weibull(2, 5000) * 7)
-    wd = pd.Series(rng.uniform(0, 360, 5000))
-    t = windpro.read_wasp_tab(windpro.wasp_tab(ws, wd, 11.2, 77.9, 120, "demo"))
-    assert t["sectors"] == 12 and sum(t["freq"]) == pytest.approx(100, abs=0.1)
-    assert np.allclose(t["table"].sum(axis=0), 1000, atol=0.5)
 
 
 def test_timeseries_export_blanks_flagged_values():
