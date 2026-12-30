@@ -81,40 +81,6 @@ def test_spacing_ellipse_geometry():
     assert qa.spacing_violations(d, 184, wind_axis_deg=270).empty
 
 
-def test_workbook_checker_finds_planted_errors(root):
-    f = qa.check_workbook(root / "data" / "sample_appendix_flawed.xlsx")
-    assert ((f["check"] == "P-table labels") & (f["severity"] == "error")).any()
-    assert (f["check"] == "formula ranges").any()
-    assert (f["check"] == "hard-coded capacity").any()
-
-
-def test_workbook_checker_clean_on_own_output(wtg, tmp_path):
-    inp = cascade.EYAInputs(rated_mw=5.0)
-    p = tmp_path / "ok.xlsx"
-    p.write_bytes(excel.build(cascade.per_wtg(wtg, inp), inp))
-    f = qa.check_workbook(p)
-    assert not (f["severity"] == "error").any() and not (f["check"] == "hard-coded capacity").any()
-
-
-def test_eya_narrative_guardrail():
-    from types import SimpleNamespace as NS
-    from windscope.ai import narrative
-
-    facts = narrative.round_facts({"net_p50_gwh": 512.3456, "p90_gwh": 448.1, "wtg_count": 48})
-    bad = NS(stop_reason="end_turn", content=[NS(type="text", text="Net P50 is 512.346 GWh, P90 is 450 GWh.")])
-    good = NS(stop_reason="end_turn", content=[NS(type="text", text="Net P50 is 512.3 GWh and P90 is 448.1 GWh for 48 WTGs.")])
-    calls = []
-
-    def create(**kw):
-        calls.append(kw)
-        return [bad, good][len(calls) - 1]
-
-    client = NS(beta=NS(messages=NS(create=create)))
-    n = narrative.generate({}, client=client, prompt=narrative.EYA_PROMPT, facts=facts)
-    assert not n.unverified_numbers and n.attempts == 2
-    assert "450" in calls[1]["messages"][-1]["content"]
-
-
 def _wide(wtg, **kw):
     inp = cascade.EYAInputs(site_name="Demo", turbine="Generic 5 MW", rated_mw=5.0, air_density=1.14, **kw)
     return cascade.per_wtg(wtg, inp), inp
@@ -155,7 +121,7 @@ def test_phase_sheets_follow_the_first_sheet(wtg, tmp_path):
     assert ev("K13") == pytest.approx(P2["net_gwh"], rel=1e-9) and ev("N14") == pytest.approx(P2["p90_gwh"], rel=1e-9)
 
 
-def test_power_curve_export_logo_and_internal_sheets(wtg, root):
+def test_power_curve_export_and_logo_sheets(wtg, root):
     from PIL import Image
     from windscope import powercurve
     d, inp = _wide(wtg)
@@ -164,7 +130,7 @@ def test_power_curve_export_logo_and_internal_sheets(wtg, root):
     Image.new("RGB", (300, 60), "navy").save(logo, "PNG")
     grid = park.read_grid(root / "data" / "sample_park_result.txt")
     wb = _book(excel.build(d, inp, power_curve=pc, source=grid, logo=logo.getvalue()))
-    assert wb.sheetnames[-2:] == ["Power Curve", "WindPRO export"] and "QA checks" not in wb.sheetnames
+    assert wb.sheetnames[-2:] == ["Power Curve", "WindPRO export"]
     assert wb["Power Curve"]["B2"].value == "Power [MW]" and len(wb["Power Curve"]._charts) == 1
     assert max(c.value for c in wb["Power Curve"]["B"][2:]) == pytest.approx(5.0)
     assert len(wb.worksheets[0]._images) == 2
@@ -199,20 +165,3 @@ def test_longitude_latitude_export_gets_utm():
     b.name = "park.txt"
     r = park.read(b)
     assert r["easting"].iloc[0] == pytest.approx(226809.47, abs=0.01) and set(r["utm_zone"]) == {"44N"}
-
-
-def test_checker_compares_table_with_the_export_sheet(wtg, root):
-    d, inp = _wide(wtg)
-    grid = park.read_grid(root / "data" / "sample_park_result.txt")
-    wb = _book(excel.build(d, inp, source=grid))
-    ws = wb.worksheets[0]
-    z = [ws[f"K{20 + i}"].value for i in range(48)]
-    for i in range(48):                            # elevations pasted in another turbine order
-        ws[f"K{20 + i}"] = z[(i + 16) % 48]
-    ws["F25"] = ws["F25"].value * 1.05             # one gross value overtyped
-    b = io.BytesIO()
-    wb.save(b)
-    f = qa.check_workbook(b)
-    f = f[f["check"] == "differs from WindPRO export"].set_index("severity")["detail"]
-    assert "wrong turbines" in f["error"] and f["error"].startswith("Elevation")
-    assert f["warning"].startswith("Gross AEP") and "1 of 48" in f["warning"]

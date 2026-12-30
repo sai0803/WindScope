@@ -1,9 +1,9 @@
-"""Numeric guardrail: every number an LLM writes must come from a tool result.
+"""Numeric guardrail: every number an LLM writes must come from the evidence it was given.
 
 A number in the text passes if some allowed value rounds to it at the
 precision it is written with: "96.0" matches 95.96 (1 decimal), "33 %"
 matches 33.17, "96,000" matches 95,964.8 only if written as 95,965 or 96.0
-in another unit that the tools supplied. The LLM is not allowed to convert
+in another unit that the evidence supplies. The LLM is not allowed to convert
 units itself, so the facts it receives already carry each unit it may need.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import re
 
 NUM = re.compile(r"(?<![\w.])[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\w.])[-+]?\d+(?:\.\d+)?")
 
-# numbers that may appear without coming from a tool: P-levels, the IEC standard numbers, sector count
+# numbers that may appear without coming from the evidence: P-levels, the IEC standard numbers, sector count
 DEFAULT_ALLOWED_LITERALS = {"50", "75", "90", "99", "61400", "12", "1", "2", "3", "15", "10"}
 
 
@@ -26,7 +26,7 @@ def _decimals(tok: str) -> int:
 
 
 def collect_values(obj, out: list | None = None) -> list[float]:
-    """All numeric leaves in nested dicts/lists/strings returned by tools."""
+    """All numeric leaves in nested dicts/lists/strings in the evidence."""
     out = [] if out is None else out
     if isinstance(obj, bool):
         return out

@@ -5,10 +5,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from windscope import io as wio, pipeline, powercurve
-from windscope.ai import anomaly
+from windscope import io as wio, powercurve
 from windscope.eya import park, qa
-from windscope.ingest import mast_file as mf, merge, reference
+from windscope.ingest import mast_file as mf, merge
 
 SAMPLE = "data/sample_symphonie_export.txt"
 
@@ -80,8 +79,8 @@ def test_older_nrg_format(text, base):
     assert m.site["latitude"] == pytest.approx(11.2) and m.site["longitude"] == pytest.approx(77.9)
     assert m.site["time_zone"] == "UTC+5:30" and m.site["elevation"] == 650
     assert {"WS_120_Ch1", "WS_120_Ch2"} <= set(m.data) and 20 not in set(m.sensors["channel"])
-    clean, _ = pipeline.mast_frame(m)
-    assert "WS_120" in clean and "WS_120_Ch1" not in clean
+    clean, _ = merge.merge_redundant(m.data, m.sensor_table())
+    assert "WS_120" in clean
 
 
 @pytest.mark.parametrize("enc", ["utf-16", "utf-16-le", "utf-8-sig"])
@@ -174,41 +173,18 @@ def test_booms_without_a_vane_are_averaged():
     assert out["WS_120"].tolist() == [6.0, 7.0]
 
 
-@pytest.mark.parametrize("tz,hours", [("UTC+5:30", 5.5), ("5.5", 5.5), ("(UTC+05:30) Chennai, Kolkata", 5.5), ("UTC-3", -3), ("", 0), ("UTC", 0)])
-def test_time_zone_spellings(tz, hours):
-    t = pd.DatetimeIndex(["2025-01-01 12:00"])
-    assert (t - reference.to_utc(t, tz))[0] == pd.Timedelta(hours=hours)
+@pytest.mark.parametrize("tz,text", [("UTC+5:30", "UTC+5:30"), ("5.5", "UTC+5:30"), ("(UTC+05:30) Chennai, Kolkata", "UTC+5:30"), ("", "")])
+def test_time_zone_spellings(tz, text):
+    assert (mf.tz_text(tz) or "") == text
 
 
-def test_open_meteo_download_is_a_valid_reference():
+def test_columns_named_by_height_and_unit():
     rows = "\n".join(f"2025-01-01T{h:02d}:00,18.0,250" for h in range(24))
     m = mf.read(up("e.csv", "latitude,longitude\n11.0,78.5\n\ntime,wind_speed_100m (km/h),wind_direction_100m (°)\n" + rows))
     assert m.data["WS_100"].iloc[0] == pytest.approx(5.0) and "WD_100" in m.data
 
 
 # ------------------------------------------------------------------------------------------------ the other inputs
-
-def _curve(root):
-    return powercurve.load_curve(root / "data" / "power_curves" / "Generic_3.3MW_D140.csv", rotor_diameter=140)
-
-
-def test_short_record_runs_and_warns(root):
-    raw = wio.load_csv(root / "data" / "sample_mast.csv").iloc[:15000]
-    ref = wio.load_csv(root / "data" / "sample_reference.csv")
-    cfg = pipeline.AssessmentConfig(curve=_curve(root), hub_height=140)
-    alone = pipeline.run(raw, cfg)["summary"]
-    assert alone["net_aep_mwh"] > 0 and "seasonally biased" in alone["season_note"] and alone["mean_ws_top_momm"] is None
-    assert pipeline.run(raw, cfg, ref)["summary"]["lt_factor"] is not None
-    with pytest.raises(ValueError, match="overlaps the mast record"):
-        pipeline.run(raw, cfg, ref.iloc[:500])
-
-
-def test_reference_on_the_half_hour(root):
-    raw = wio.load_csv(root / "data" / "sample_mast.csv")
-    ref = wio.load_csv(root / "data" / "sample_reference.csv")
-    cfg = pipeline.AssessmentConfig(curve=_curve(root), hub_height=140)
-    moved = pipeline.run(raw.set_axis(raw.index + pd.Timedelta("5h30min")), cfg, ref.set_axis(ref.index + pd.Timedelta("5h30min")))
-    assert moved["summary"]["lt_r2"] == pytest.approx(pipeline.run(raw, cfg, ref)["summary"]["lt_r2"], abs=0.01)
 
 
 @pytest.mark.parametrize("scale,unit", [(1, "kW"), (0.001, "MW"), (1000, "W")])
@@ -227,12 +203,3 @@ def test_park_results_on_a_later_sheet_without_coordinates():
     r = park.read(up("r.xlsx", buf.getvalue()))
     assert len(r) == 10 and r["gross_mwh"].iloc[0] == pytest.approx(21543.2)
     assert not park.has_coordinates(r) and len(qa.check_layout(r, rotor_d=170, rated_mw=5.0))
-
-
-def test_scada_with_other_column_names(root):
-    d = pd.read_csv(root / "data" / "sample_scada.csv").iloc[:3000]
-    csv = pd.DataFrame({"Time": d.iloc[:, 0], "Avg Wind Speed (m/s)": d["wind_speed"], "Active Power [MW]": d["power_kw"] / 1000})
-    got = anomaly.read_scada(up("s.csv", csv.to_csv(index=False)))
-    assert np.allclose(got["power_kw"], d["power_kw"], equal_nan=True)
-    with pytest.raises(ValueError, match="No column found for power_kw"):
-        anomaly.read_scada(up("s.csv", csv.iloc[:, :2].to_csv(index=False)))

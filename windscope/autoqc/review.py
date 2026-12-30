@@ -12,6 +12,7 @@ import re
 from ..ai import guardrail
 from .validate import CAUSES, Validation
 
+BATCH = 8
 PROMPT = """You validate wind measurements from a met mast. A statistical model has already removed the clear faults. It was not sure
 about the periods below. For each one decide: "remove", "keep" or "unsure".
 
@@ -49,15 +50,23 @@ def _parse(text: str) -> list[dict]:
     return [x for x in out if isinstance(x, dict)]
 
 
-def review(v: Validation, client, model: str) -> dict:
-    """Settle what can be settled. Returns how many periods were decided and how many are left."""
+def review(v: Validation, client) -> dict:
+    """Settle what can be settled. Returns how many periods were decided and how many are left.
+
+    client has ask(prompt) -> text. A few periods are sent at a time, so one answer never grows past the model's limit.
+    """
     ask = payload(v)
     if not ask:
         return {"decided": 0, "left": 0}
-    resp = client.beta.messages.create(model=model, max_tokens=2000,
-                                       messages=[{"role": "user", "content": PROMPT + json.dumps(ask, indent=1)}])
-    text = "".join(b.text for b in resp.content if b.type == "text")
-    by_id, done = {p["id"]: p for p in ask}, set()
+    done = 0
+    for i in range(0, len(ask), BATCH):
+        part = ask[i:i + BATCH]
+        done += _apply(v, part, client.ask(PROMPT + json.dumps(part, indent=1)))
+    return {"decided": done, "left": len(ask) - done}
+
+
+def _apply(v: Validation, part: list[dict], text: str) -> int:
+    by_id, done = {p["id"]: p for p in part}, set()
     for a in _parse(text):
         pid, reason = a.get("id"), str(a.get("reason", "")).strip()
         if pid not in by_id or pid in done or a.get("decision") not in ("remove", "keep"):
@@ -66,4 +75,4 @@ def review(v: Validation, client, model: str) -> dict:
             continue
         v.decide(pid, a["decision"] == "remove", "AI", reason)
         done.add(pid)
-    return {"decided": len(done), "left": len(ask) - len(done)}
+    return len(done)

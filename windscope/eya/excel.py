@@ -300,9 +300,8 @@ def _numeric(v):
     return v
 
 
-def build(d: pd.DataFrame, inp: EYAInputs, qa: pd.DataFrame | None = None, narrative: str = "",
-          power_curve: pd.DataFrame | None = None, source: pd.DataFrame | None = None, logo: bytes | None = None) -> bytes:
-    """source is the WindPRO export as read by park.read_grid; qa and narrative are internal sheets, left out when not given."""
+def build(d: pd.DataFrame, inp: EYAInputs, power_curve: pd.DataFrame | None = None, source: pd.DataFrame | None = None, logo: bytes | None = None) -> bytes:
+    """source is the WindPRO export as read by park.read_grid."""
     bk = _Book()
     img = _logo(logo)
     hh = f"AEP and P Table {inp.hub_height:g}HH"
@@ -316,12 +315,5 @@ def build(d: pd.DataFrame, inp: EYAInputs, qa: pd.DataFrame | None = None, narra
         _power_curve_sheet(bk, power_curve, inp.turbine)
     if source is not None:
         _plain_sheet(bk, "WindPRO export", [[_numeric(v) for v in row] for row in source.itertuples(index=False)])
-    if qa is not None:
-        _plain_sheet(bk, "QA checks", [list(qa.columns)] + qa.astype(str).values.tolist(),
-                     {i: 90 if c == "detail" else 22 for i, c in enumerate(qa.columns)})
-    if narrative:
-        ws = bk.wb.add_worksheet("Summary text")
-        ws.set_column(0, 0, 120)
-        ws.write_string(0, 0, narrative, bk.wb.add_format({"text_wrap": True, "valign": "top"}))
     bk.wb.close()
     return bk.buf.getvalue()

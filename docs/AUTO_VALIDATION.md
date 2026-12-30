@@ -17,8 +17,8 @@ nor for the results below.
 
 ## What it learned from
 
-It starts with 240 made-up masts (simulate.py) with planted faults, so the right answer is known for every reading. The page Teach it
-your masts adds real ones: give the raw file and the file you cleaned in WindPRO, and each reading you removed becomes an example of a
+It starts with 240 made-up masts (simulate.py) with planted faults, so the right answer is known for every reading. The Accuracy
+tab adds real ones: give the raw file and the file you cleaned in WindPRO, and each reading you removed becomes an example of a
 fault. Those examples stay in ~/.windscope/masts on your computer, outside this repository. Every real mast is scored before the
 model learns from it, which is the honest measure of how it does on a new one.
 
@@ -35,14 +35,16 @@ Repeat with: python -m windscope.autoqc.evaluate
 
 Only the evidence for the doubtful periods: sensor type, height, month, hours, error before, during and after. No data, site name,
 coordinates or exact dates. It may answer remove, keep or unsure. An answer that quotes a number it was not given is ignored.
+Periods are sent eight at a time to stay inside the limits of Groq's free tier.
 
 ## Limits
 
 - One vane, or two that disagree: nothing on the mast shows which is right, so it asks or says nothing.
 - One anemometer: only the rules and its own behaviour help.
-- An error that was there from the first day looks normal to the model. The AI agent page compares the booms for that.
+- An error that was there from the first day looks normal to the model.
+- When both anemometers at one height go wrong together, the others are outvoted. The demo mast has 12 such hours, on 3 July 2025, and
+  they are missed.
 - Without a vane, mast shadow cannot be told from a slow sensor, so expect more doubtful periods.
 - Temperature, pressure and humidity use the rules only.
-- The AI agent page still uses the rules, not this model.
 - Readings that WindPRO disables on every sensor at once, because one failed, teach the model that healthy sensors were faulty.
   Disable per sensor where you can.

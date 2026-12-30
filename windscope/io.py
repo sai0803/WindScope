@@ -19,36 +19,6 @@ import pandas as pd
 STD_PATTERN = re.compile(r"^(WS|WD|T|P|RH)_(\d+(?:\.\d+)?)(_SD)?$")
 
 
-def load_csv(path, timestamp_col: str | None = None, column_map: dict | None = None,
-             dayfirst: bool = False) -> pd.DataFrame:
-    """Read a logger CSV, rename columns to the standard scheme, index by time.
-
-    column_map maps raw logger names (e.g. 'Ch1_Anem_120.00m_SW_Avg_m/s')
-    to standard names (e.g. 'WS_120'). Columns not in the map and not already
-    standard are dropped, so the rest of the pipeline never sees surprises.
-    """
-    df = pd.read_csv(path)
-    ts = timestamp_col or _guess_timestamp_col(df)
-    df[ts] = pd.to_datetime(df[ts], dayfirst=dayfirst)
-    df = df.set_index(ts).sort_index()
-    df.index.name = "timestamp"
-    if column_map:
-        df = df.rename(columns=column_map)
-    keep = [c for c in df.columns if STD_PATTERN.match(c)]
-    if not keep:
-        raise ValueError("No standard columns found. Pass column_map to rename logger channels.")
-    df = df[keep].apply(pd.to_numeric, errors="coerce")
-    df = df[~df.index.duplicated(keep="first")]
-    return df
-
-
-def _guess_timestamp_col(df: pd.DataFrame) -> str:
-    for c in df.columns:
-        if c.lower() in ("timestamp", "time", "datetime", "date/time", "date_time"):
-            return c
-    return df.columns[0]
-
-
 def channels(df: pd.DataFrame, kind: str) -> dict[float, str]:
     """Return {height: column} for a measurement kind ('WS', 'WD', 'T', 'P', 'RH')."""
     out = {}

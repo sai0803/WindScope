@@ -1,17 +1,15 @@
 """File inputs shared by the pages.
 
 Streamlit forgets an upload as soon as its page is left. Uploads are kept in the session here, so a mast file loaded on
-one page is still there after a visit to another. Nothing is written to disk.
+one page is still there after a visit to the other. Nothing is written to disk.
 """
 from __future__ import annotations
 
 import hashlib
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 
-from windscope import pipeline
 from windscope.ingest import mast_file
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -58,31 +56,3 @@ def file_id(files) -> str:
 @st.cache_data(show_spinner="Reading the mast file", max_entries=4)
 def load_table(files) -> mast_file.LoggerTable:
     return mast_file.load(files if files else DATA / "sample_symphonie_export.txt")
-
-
-def loaded_mast():
-    """(export, name) set by the Mast data page, with the engineer's sensor corrections, or None. The demo does not count."""
-    return st.session_state.get("mast_export")
-
-
-@st.cache_data(show_spinner="Reading the mast file", max_entries=4)
-def mast_frame(files) -> tuple[pd.DataFrame, list[str], dict]:
-    """Standard columns for the yield page from any mast file."""
-    m = mast_file.read(files)
-    todo = mast_file.missing(m)
-    if not any(c.startswith("WS_") for c in m.data):
-        raise ValueError(todo[0].replace("In the Sensors table", "Open the file on the Mast data to WindPRO page, and in its Sensors table"))
-    df, notes = pipeline.mast_frame(m)
-    return df, m.notes + todo + notes, m.site
-
-
-@st.cache_data(show_spinner="Reading the reference", max_entries=12)
-def reference_frame(file) -> pd.DataFrame:
-    """ERA5 / MERRA-2 series from any dated table, in m/s."""
-    if file is None:
-        file = DATA / "sample_reference.csv"
-    m = mast_file.read(file)
-    if not any(c.startswith("WS_") for c in m.data):
-        raise ValueError("no wind speed column with a height in its name (for example WS_100). Columns: "
-                         + ", ".join(str(x) for x in m.sensors["source"].dropna())[:200])
-    return m.data

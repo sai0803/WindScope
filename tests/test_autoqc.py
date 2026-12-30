@@ -1,6 +1,5 @@
 """Automatic validation: planted faults are found, healthy data is left alone, and it learns from a cleaned file."""
 import json
-from types import SimpleNamespace as NS
 
 import numpy as np
 import pandas as pd
@@ -81,14 +80,14 @@ def test_turned_vane_becomes_one_question(mast):
 # ---------------------------------------------------------------- review by a language model
 
 class Reply:
+    """Stands in for Groq."""
     def __init__(self, make):
-        self.make, self.sent = make, None
-        self.beta = NS(messages=NS(create=self._create))
+        self.make, self.sent = make, []
 
-    def _create(self, *, messages, **_):
-        self.sent = messages[0]["content"]
-        ids = [p["id"] for p in json.loads(self.sent.split("Periods:\n")[1])]
-        return NS(content=[NS(type="text", text=self.make(ids))])
+    def ask(self, prompt):
+        part = json.loads(prompt.split("Periods:\n")[1])
+        self.sent += part
+        return self.make([p["id"] for p in part])
 
 
 @pytest.fixture
@@ -107,7 +106,7 @@ def doubtful(mast):
 def test_ai_answer_is_applied(doubtful):
     n = len(doubtful.doubtful)
     r = review.review(doubtful, Reply(lambda ids: "Here:\n" + json.dumps(
-        [{"id": i, "decision": "keep", "reason": "It matches the other sensors."} for i in ids])), "m")
+        [{"id": i, "decision": "keep", "reason": "It matches the other sensors."} for i in ids])))
     assert r == {"decided": n, "left": 0}
     assert all(p.decided_by == "AI" and not p.remove for p in doubtful.doubtful)
 
@@ -117,14 +116,21 @@ def test_ai_answer_is_applied(doubtful):
                                     '[{"id": 1, "decision": "unsure", "reason": "Weak evidence."}]'])
 def test_bad_ai_answer_changes_nothing(doubtful, answer):
     before = [(p.remove, p.decided_by) for p in doubtful.doubtful]
-    assert review.review(doubtful, Reply(lambda ids: answer), "m")["decided"] == 0
+    assert review.review(doubtful, Reply(lambda ids: answer))["decided"] == 0
     assert [(p.remove, p.decided_by) for p in doubtful.doubtful] == before
+
+
+def test_many_periods_go_in_small_batches(doubtful, monkeypatch):
+    monkeypatch.setattr(review, "payload", lambda v: [{"id": i} for i in range(review.BATCH * 2 + 1)])
+    sizes = []
+    r = review.review(doubtful, Reply(lambda ids: sizes.append(len(ids)) or "[]"))
+    assert sizes == [review.BATCH, review.BATCH, 1] and r == {"decided": 0, "left": review.BATCH * 2 + 1}
 
 
 def test_no_names_dates_or_places_are_sent(doubtful):
     c = Reply(lambda ids: "[]")
-    review.review(doubtful, c, "m")
-    sent = c.sent.split("Periods:\n")[1]
+    review.review(doubtful, c)
+    sent = json.dumps(c.sent)
     assert not any(x in sent for x in doubtful.raw.columns) and str(doubtful.raw.index[0].year) not in sent
 
 

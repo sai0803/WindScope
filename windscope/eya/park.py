@@ -10,7 +10,6 @@ WindPRO writes Result (with wake) and Efficiency, so gross = Result / Efficiency
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import numpy as np
 import pandas as pd

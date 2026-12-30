@@ -20,7 +20,6 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 KINDS = ["WS", "WD", "T", "P", "RH", "X"]
@@ -479,7 +478,7 @@ def load(source) -> LoggerTable:
 
 
 def read_columns(source) -> pd.DataFrame:
-    """Any dated table with its own column names, for data that is not a mast (turbine SCADA)."""
+    """Any dated table with its own column names, as in a cleaned file that WindPRO wrote."""
     b, name = _bytes(source)
     lines = _text(b, name).splitlines(keepends=True)
     start, sep = _first_data_row(lines)

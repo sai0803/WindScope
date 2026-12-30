@@ -1,78 +1,75 @@
-"""Smoke tests: every workflow page renders on the sample data without exceptions."""
+"""Both tools in the real app, on the demo data and on an uploaded file."""
+import json
+
 import pytest
+from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
 from streamlit.testing.v1 import AppTest
 
-PAGES = ["1. Mast data to WindPRO", "2. WindPRO results to EYA", "3. Check an existing appendix",
-         "Resource and yield analysis", "AI agent", "Agent scorecard", "Teach it your masts"]
+from windscope.ai import llm
+
+MAST, EYA = "Mast data validation", "WindPRO results to EYA Excel"
 
 
-@pytest.fixture(scope="module")
-def app(root):
+@pytest.fixture(autouse=True)
+def clean_home(monkeypatch, tmp_path):
+    """No key, and no masts learned on this computer."""
+    from windscope.autoqc import learn
+    monkeypatch.setattr(learn, "FOLDER", tmp_path)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+
+def start(root, page=MAST, **state):
     at = AppTest.from_file(str(root / "streamlit_app.py"), default_timeout=240)
+    for k, v in state.items():
+        at.session_state[k] = v
     at.run()
+    if page != MAST:
+        at.sidebar.radio[0].set_value(page).run()
+    assert not at.exception and not at.error, [e.value for e in [*at.exception, *at.error]]
     return at
 
 
-@pytest.mark.parametrize("page", PAGES)
-def test_page_renders(app, page):
-    app.sidebar.radio[0].set_value(page).run()
-    assert not app.exception, (page, app.exception)
+def test_two_tools_and_nothing_else(root):
+    at = start(root)
+    assert at.sidebar.radio[0].options == [MAST, EYA]
+    assert [t.label for t in at.tabs] == ["Result", "What was removed", "Sensors", "Accuracy"]
+    assert [b.label for b in at.get("download_button")] == ["Download validated data for WindPRO", "Download QC report"]
 
 
-def test_eya_page_metrics(app):
-    app.sidebar.radio[0].set_value(PAGES[1]).run()
-    labels = [m.label for m in app.metric]
-    assert labels[:6] == ["WTGs", "Capacity (MW)", "Gross (GWh/yr)", "Net P50 (GWh/yr)", "P90 (GWh/yr)", "PLF P50 (%)"]
+def test_eya_page(root):
+    at = start(root, EYA)
+    assert [m.label for m in at.metric] == ["WTGs", "Capacity (MW)", "Gross (GWh/yr)", "Net P50 (GWh/yr)", "P90 (GWh/yr)", "PLF P50 (%)"]
+    assert [b.label for b in at.get("download_button")] == ["Download the EYA Excel"]
+    next(r for r in at.radio if r.label == "Uncertainty").set_value("From components").run()
+    assert not at.exception
 
 
-def test_v1_ai_modules_render(root):
-    at = AppTest.from_file(str(root / "streamlit_app.py"), default_timeout=240)
-    at.run()
-    at.sidebar.radio[0].set_value(PAGES[3]).run()
-    for opt in ["Power curve anomalies", "ML gap filling", "Assistant", "Report narrative"]:
-        next(r for r in at.radio if r.label == "Module").set_value(opt).run()
-        assert not at.exception, (opt, at.exception)
+def test_ai_settles_the_doubtful_periods(root, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setattr(llm.Groq, "ask", lambda self, prompt: json.dumps(
+        [{"id": p["id"], "decision": "remove", "reason": "The sensor keeps failing."} for p in json.loads(prompt.split("Periods:\n")[1])]))
+    at = start(root)
+    next(b for b in at.button if b.label == "Let the AI decide these").click().run()
+    assert not at.exception and any("The AI decided" in i.value for i in at.info)
+    assert any(c.value == "decided by AI" for c in at.caption)
 
 
-@pytest.mark.parametrize("job,first_file", [("Mast file to WindPRO", "mast_clean_timeseries.txt"),
-                                            ("PARK results to EYA", "EYA_appendix.xlsx")])
-def test_agent_page_runs_to_files(root, monkeypatch, job, first_file):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    at = AppTest.from_file(str(root / "streamlit_app.py"), default_timeout=240)
-    at.run()
-    at.sidebar.radio[0].set_value("AI agent").run()
-    next(r for r in at.radio if r.label == "Job").set_value(job).run()
-    next(b for b in at.button if b.label == "Start").click().run()
-    assert at.session_state.agent.status == "waiting" and not at.session_state.agent.ws.files
-    for _ in range(12):
-        ask = [b for b in at.button if b.key and b.key.startswith("opt_") and not b.key.endswith("fix_first")]
-        if not ask:
-            break
-        ask[0].click().run()
-        assert not at.exception, at.exception
-    assert at.session_state.agent.status == "done" and first_file in at.session_state.agent.ws.files
-
-
-def test_uploaded_mast_reaches_every_page(root):
-    """An older-format file goes in once; the yield page and the agent then work on it, not on the demo data."""
-    from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
+def test_older_logger_file_uploaded(root):
     from test_mast_files import sdr
-
     lines = (root / "data" / "sample_symphonie_export.txt").read_text().splitlines(keepends=True)
     i = next(k for k, l in enumerate(lines) if l.startswith("Timestamp"))
     old = sdr(("".join(lines[:i + 1]), lines[i + 1:i + 20001]), "%Y-%m-%d %H:%M:%S")
     f = UploadedFile(UploadedFileRec("x1", "old_logger.txt", "text/plain", old.encode()), None)
-    at = AppTest.from_file(str(root / "streamlit_app.py"), default_timeout=240)
-    at.session_state["_mast_files"] = [f]
-    at.run()
-    at.sidebar.radio[0].set_value(PAGES[0]).run()
-    assert not at.exception and not at.error, [e.value for e in [*at.exception, *at.error]]
+    at = start(root, _mast_files=[f])
     assert any("Symphonie Data Retriever" in m.value for m in at.markdown)
-    at.sidebar.radio[0].set_value(PAGES[3]).run()
-    assert not at.exception and not at.error, [e.value for e in [*at.exception, *at.error]]
-    assert any(c.label == "Use Demo from the Mast data page" for c in at.checkbox)
-    assert any("calendar months" in w.value for w in at.warning)
-    at.sidebar.radio[0].set_value(PAGES[4]).run()
-    next(b for b in at.button if b.label == "Start").click().run()
-    assert not at.exception and at.session_state.agent.ws.export.site["name"] == "Demo"
+
+
+def test_a_compared_mast_is_used_and_listed(root, tmp_path):
+    from windscope.autoqc import learn, simulate
+    from windscope.ingest import mast_file
+    df, s, truth, _ = simulate.mast(6001)
+    export = mast_file.MastExport({"name": "x"}, s.assign(channel=range(1, len(s) + 1)), df, df[[]])
+    learn.Library(tmp_path).add("My mast", export, df[list(truth)].where(truth != 1).round(2))
+    at = start(root)
+    assert any("learned from 1 of your masts" in m.value for m in at.markdown)
+    assert any(h.value == "Accuracy on your masts" for h in at.subheader)
