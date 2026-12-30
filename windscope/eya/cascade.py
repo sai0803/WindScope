@@ -35,7 +35,7 @@ class EYAInputs:
 
     def sigma(self) -> float:
         if self.uncertainty_components_pct:
-            return float(np.sqrt(sum(v ** 2 for v in self.uncertainty_components_pct.values()))) / 100
+            return float(np.sqrt(sum(v ** 2 for v in self.uncertainty_components_pct.values() if pd.notna(v)))) / 100
         return (self.uncertainty_pct or 0) / 100
 
     def other_efficiency(self) -> float:
