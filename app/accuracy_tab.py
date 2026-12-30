@@ -11,7 +11,7 @@ from windscope.autoqc import learn
 from windscope.ingest import mast_file
 from app import uploads
 
-MEASURED = Path(__file__).resolve().parents[1] / "docs" / "auto_validation.json"
+DOCS = Path(__file__).resolve().parents[1] / "docs"
 
 
 def _teach():
@@ -57,7 +57,19 @@ def _teach():
 
 
 def _measured():
-    r = json.loads(MEASURED.read_text())
+    r = json.loads((DOCS / "real_mast_test.json").read_text())
+    p, e = r["planted_faults"], r["engineer_flags"]
+    st.markdown("**A real mast it had never seen**")
+    st.write(f"The mast is public and comes with its engineer's own flags. WindScope found {e['auto']['found_pct']:g} % of the readings the engineer "
+             f"had removed and removed {e['auto']['good_removed_pct']:g} % of the ones the engineer kept. Three sensors that failed for months make up "
+             "most of that. Short icing periods were mostly missed.")
+    st.write(f"We then planted faults in the healthy part of this mast. The mean speed of a damaged anemometer was off by "
+             f"{p['mean_speed_error_pct']['raw']:g} % on average before validation and {p['mean_speed_error_pct']['auto']:g} % after.")
+    st.dataframe(pd.DataFrame(p["sensors"]).T.rename(columns={
+        "rules_found_pct": "found by rules only %", "auto_found_pct": "found automatically %", "asked_pct": "raised as doubtful %",
+        "auto_healthy_removed_pct": "healthy ones removed %"}), width="stretch")
+    st.markdown("**Made-up masts**")
+    r = json.loads((DOCS / "auto_validation.json").read_text())
     st.write(f"Before it learns from you, the model knows only made-up masts. These are its results on {r['masts']} other made-up masts, where we "
              "know the right answer for every reading. They are not results for real masts.")
     a = pd.DataFrame(r["sensors"]).T
@@ -68,7 +80,7 @@ def _measured():
         "faulty_readings": "faulty readings", "rules_found_pct": "rules only %", "auto_found_pct": "automatic %", "asked_pct": "doubtful %"}),
         width="stretch", hide_index=True)
     st.caption("Vanes score lower because a mast often has one or two. With one vane there is nothing to compare it with, and two that "
-               "disagree do not show which one is wrong.")
+               "disagree do not show which one is wrong, unless the anemometers do.")
 
 
 def render():

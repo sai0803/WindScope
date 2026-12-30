@@ -1,0 +1,104 @@
+{
+ "mast": "brightwind demo mast",
+ "engineer_flags": {
+  "rules": {
+   "engineer_removed": 78326.0,
+   "found_pct": 80.3,
+   "good_removed_pct": 0.0,
+   "agree_pct": 98.2
+  },
+  "auto": {
+   "engineer_removed": 78326.0,
+   "found_pct": 95.4,
+   "good_removed_pct": 0.1,
+   "agree_pct": 99.5
+  }
+ },
+ "planted_faults": {
+  "stretches": 12,
+  "days_each": 120,
+  "sensors": {
+   "Anemometers": {
+    "rules_found_pct": 4.5,
+    "auto_found_pct": 90.5,
+    "asked_pct": 3.4,
+    "auto_healthy_removed_pct": 0.46
+   },
+   "Vanes": {
+    "rules_found_pct": 14.2,
+    "auto_found_pct": 99.3,
+    "asked_pct": 0.4,
+    "auto_healthy_removed_pct": 0.46
+   }
+  },
+  "faults": [
+   {
+    "fault": "Stuck on one value (vane)",
+    "faulty_readings": 3447,
+    "auto_found_pct": 100.0,
+    "asked_pct": 0.0
+   },
+   {
+    "fault": "Vane jumps about",
+    "faulty_readings": 1362,
+    "auto_found_pct": 99.4,
+    "asked_pct": 0.2
+   },
+   {
+    "fault": "Vane turned on its boom",
+    "faulty_readings": 19497,
+    "auto_found_pct": 99.2,
+    "asked_pct": 0.5
+   },
+   {
+    "fault": "Dead sensor",
+    "faulty_readings": 2438,
+    "auto_found_pct": 100.0,
+    "asked_pct": 0.0
+   },
+   {
+    "fault": "Erratic readings",
+    "faulty_readings": 2263,
+    "auto_found_pct": 99.4,
+    "asked_pct": 0.3
+   },
+   {
+    "fault": "Signal comes and goes",
+    "faulty_readings": 9558,
+    "auto_found_pct": 94.8,
+    "asked_pct": 1.0
+   },
+   {
+    "fault": "Cup slows down over weeks",
+    "faulty_readings": 22156,
+    "auto_found_pct": 82.2,
+    "asked_pct": 7.6
+   },
+   {
+    "fault": "Single spikes",
+    "faulty_readings": 135,
+    "auto_found_pct": 100.0,
+    "asked_pct": 0.0
+   },
+   {
+    "fault": "Sudden change in calibration",
+    "faulty_readings": 43240,
+    "auto_found_pct": 92.1,
+    "asked_pct": 2.5
+   },
+   {
+    "fault": "Stuck on one value",
+    "faulty_readings": 2921,
+    "auto_found_pct": 100.0,
+    "asked_pct": 0.0
+   }
+  ],
+  "speeds_off_by_under_12_pct_found": 69.4,
+  "speeds_off_by_12_pct_or_more_found": 95.4,
+  "mean_speed_error_pct": {
+   "raw": 3.29,
+   "rules": 3.19,
+   "auto": 0.2
+  }
+ }
+}

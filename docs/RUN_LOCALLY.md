@@ -35,7 +35,7 @@ You need about 15 minutes. Nothing here costs money.
 
 ## 2. Get the code
 
-Either unzip windscope_v4.zip into your Documents folder (double-click the zip), or clone it:
+Either unzip windscope_v4_1.zip into your Documents folder (double-click the zip), or clone it:
 
     cd ~/Documents
     git clone https://github.com/sai0803/WindScope.git windscope
@@ -99,7 +99,7 @@ Never upload client files to the public app. Use your laptop for those.
 Your key and everything the model learned from your masts can be kept. The learned masts are in ~/.windscope, outside this folder,
 so there is nothing to do for them. Copy the key from the old folder, for example:
 
-    cp ~/windscope_v3_3/.streamlit/secrets.toml ~/windscope_v4/.streamlit/
+    cp ~/windscope_v4/.streamlit/secrets.toml ~/windscope_v4_1/.streamlit/
 
 ## Which files each tool reads
 

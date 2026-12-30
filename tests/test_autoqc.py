@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 
 from windscope import io as wio
-from windscope.autoqc import learn, model, review, simulate
+from windscope.autoqc import learn, model, realtest, review, simulate
+from windscope.autoqc.features import usual_turn
 from windscope.autoqc.validate import validate
 from windscope.ingest import mast_file
 
@@ -62,19 +63,52 @@ def test_deviation_goes_with_its_mean(mast):
         assert v.clean[c + "_SD"].iloc[1000:1500].isna().mean() > 0.9
 
 
-def test_turned_vane_becomes_one_question(mast):
+def _turned(mast, by, keep_speeds):
     wd = [c for c in mast[1]["column"] if c.startswith("WD_")]
 
     def twist(df, s):
-        df.iloc[5000:9000, df.columns.get_loc(wd[1])] = (df[wd[1]].iloc[5000:9000] + 60) % 360
+        df.iloc[5000:9000, df.columns.get_loc(wd[1])] = (df[wd[1]].iloc[5000:9000] + by) % 360
     df, s = damaged(mast, twist)
-    v = validate(df, s)
+    ws = [c for c in s["column"] if c.startswith("WS_")][:keep_speeds]
+    s = s[s["column"].isin(ws + wd)]
+    return validate(df[[c for c in df if c.removesuffix("_SD") in set(s["column"])]], s), wd
+
+
+def test_anemometers_show_which_vane_turned(mast):
+    v, wd = _turned(mast, 60, 9)
+    lost = (v.raw.notna() & v.clean.isna()).iloc[5000:9000]
+    assert lost[wd[1]].mean() > 0.9 and lost[wd[0]].mean() < 0.05
+    assert any("agree with the other vane" in p.reason for p in v.periods)
+
+
+def test_half_turn_is_noticed(mast):
+    """The turned vane points where the wind never blew before, so the anemometers cannot settle it and it has to ask."""
+    v, _ = _turned(mast, 180, 9)
+    assert any(p.cause == "direction" and p.hours > 300 and p.doubtful for p in v.periods)
+
+
+def test_turned_vane_is_a_question_when_nothing_shows_which(mast):
+    v, _ = _turned(mast, 60, 1)
     q = [p for p in v.doubtful if p.cause == "direction"]
     assert len(q) == 1 and q[0].hours > 300
     before = v.clean[q[0].channel].notna().sum()
     v.decide(q[0].id, not q[0].remove)
     assert v.clean[q[0].channel].notna().sum() != before
     assert v.log()["decided_by"].eq("you").any()
+
+
+def test_median_of_angles_near_180():
+    t = pd.date_range("2024", periods=300, freq="10min")
+    d = pd.Series(np.where(np.arange(300) % 2, 178.0, -178.0), index=t)
+    assert (usual_turn(d, pd.Timedelta("1D")).abs() > 177).all()
+
+
+def test_faults_planted_in_a_given_mast(mast):
+    df, s = mast
+    r = realtest.plant_and_validate(df, s, 3)
+    x = pd.DataFrame(r["sensors"])
+    assert x["faulty"].sum() > 0 and x["found"].sum() / x["faulty"].sum() > 0.6
+    assert x["mean_off_auto"].mean() < x["mean_off_raw"].mean()
 
 
 # ---------------------------------------------------------------- review by a language model

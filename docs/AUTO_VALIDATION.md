@@ -11,6 +11,9 @@ Load a mast file and get validated data, with a reason for everything that was r
 3. Long periods where the model is not sure are called doubtful. Each has a suggested answer, already used in the files. The AI (Groq)
    can settle them, or you can.
 
+When two vanes disagree, the anemometers often show which one is right. The mast shades each boom from one direction, so the ratio of two
+anemometers depends on the wind direction. The vane that no longer predicts that ratio is the one that turned.
+
 A probability of 0.90 or more is removed (0.95 for vanes), together with neighbouring readings above 0.50. From 0.35 it is a doubt.
 Doubts shorter than 24 h are settled by the model at 0.50. The limits were chosen on made-up masts that are used neither for training
 nor for the results below.
@@ -22,14 +25,44 @@ tab adds real ones: give the raw file and the file you cleaned in WindPRO, and e
 fault. Those examples stay in ~/.windscope/masts on your computer, outside this repository. Every real mast is scored before the
 model learns from it, which is the honest measure of how it does on a new one.
 
-## Results on 40 other made-up masts
+## How it is tested
+
+Training uses made-up masts only. Testing uses data it never saw, in three ways.
+
+### 1. Planted faults in real wind
+
+Take 120-day stretches of a clean real mast, damage them in known ways, validate, and compare. The mast is public: the demo data of
+brightwind (MIT licence, Copyright (c) 2024 Stephen Holleran), with 6 anemometers and 3 vanes. 12 stretches:
 
                       rules only   automatic   raised as doubtful   healthy readings removed
-    Anemometers          17.3 %      91.8 %          3.4 %                 0.21 %
-    Vanes                27.5 %      38.7 %         28.0 %                 0.21 %
+    Anemometers           4.5 %      90.5 %          3.4 %                 0.46 %
+    Vanes                14.2 %      99.3 %          0.4 %                 0.46 %
 
-The first three columns are shares of the faulty readings. These are planted faults. They do not say how well it does on real masts.
-Repeat with: python -m windscope.autoqc.evaluate
+Readings that are off by 12 % or more: 95.4 % found. Off by less than 12 %: 69.4 %, so small errors are the weak spot.
+What it means for a wind study: the mean speed of a damaged anemometer was off by 3.3 % on average before validation, 3.2 % after
+the rules and 0.2 % after the automatic validation (mean of the readings that were left, against the true speed at the same times).
+
+### 2. An engineer's own flags
+
+The same mast comes with the flags its engineer set. The tool never saw them. It found 95.4 % of the flagged readings (rules 80.3 %) and
+removed 0.1 % of the ones the engineer kept. Read this with care: three sensors that failed for months make up most of the flagged
+readings and are easy. About 75 hours of icing per sensor were mostly missed.
+
+### 3. Other made-up masts
+
+40 masts, not used for training:
+
+                      rules only   automatic   raised as doubtful   healthy readings removed
+    Anemometers          17.3 %      91.5 %          3.7 %                 0.27 %
+    Vanes                27.5 %      49.1 %         16.9 %                 0.29 %
+
+Vanes are low here because many of these masts have one vane, or two and no way to tell which is wrong.
+
+In all tables the first three columns are shares of the faulty readings. Tests 1 and 3 use faults we planted ourselves, so real faults
+may be harder. Only masts that an engineer cleaned show that, which is what the Accuracy tab measures.
+
+Repeat with: python -m windscope.autoqc.realtest (its first lines explain the public mast, and how to plant faults in a mast of your own)
+and python -m windscope.autoqc.evaluate
 
 ## What the AI gets
 
@@ -39,7 +72,10 @@ Periods are sent eight at a time to stay inside the limits of Groq's free tier.
 
 ## Limits
 
-- One vane, or two that disagree: nothing on the mast shows which is right, so it asks or says nothing.
+- One vane: nothing to compare it with. Two that disagree: it asks if the anemometers do not settle it, for example when the turned vane
+  points where the wind rarely blew before.
+- Icing is mostly missed.
+- Readings that are off by less than about 12 % are found only about two times in three.
 - One anemometer: only the rules and its own behaviour help.
 - An error that was there from the first day looks normal to the model.
 - When both anemometers at one height go wrong together, the others are outvoted. The demo mast has 12 such hours, on 3 July 2025, and

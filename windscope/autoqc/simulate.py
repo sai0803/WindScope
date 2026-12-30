@@ -138,30 +138,42 @@ WS_FAULTS = {dead: (0.3, 25), stuck: (0.2, 8), intermittent: (5, 60), slowing: (
 WD_FAULTS = {stuck: (0.3, 15), vane_turned: (2, 50), vane_erratic: (0.3, 15)}       # days, shortest and longest
 
 
-def mast(seed: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, list[dict]]:
-    """(data, sensors, truth per reading, list of planted faults). About one sensor in three is left healthy."""
-    rng = np.random.default_rng(seed)
-    df, sensors = healthy(rng)
-    truth = pd.DataFrame(0, index=df.index, columns=sensors["column"], dtype=int)
+def plant(df: pd.DataFrame, sensors: pd.DataFrame, rng, skip: tuple = ()) -> tuple[pd.DataFrame, pd.DataFrame, list[dict]]:
+    """(data with faults, truth per reading, list of planted faults). About one sensor in three is left healthy.
+
+    df can be a made-up mast or a healthy stretch of a real one. skip: names of faults to leave out.
+    """
+    df, sensors = df.copy(), sensors[sensors["kind"].isin(["WS", "WD"]) & sensors["column"].isin(df.columns)]
+    truth = pd.DataFrame(0, index=df.index, columns=list(sensors["column"]), dtype=int)
     planted = []
     for r in sensors.itertuples():
-        faults = WS_FAULTS if r.kind == "WS" else WD_FAULTS
+        faults = {k: v for k, v in (WS_FAULTS if r.kind == "WS" else WD_FAULTS).items() if k.__name__ not in skip}
+        offset = getattr(r, "offset", np.nan)
+        offset = float(offset) if pd.notna(offset) else float(min(df[r.column].min(), 0.4))
         for _ in range(rng.integers(0, 3)):
             kind = list(faults)[rng.integers(len(faults))]
             lo, hi = faults[kind]
-            m = int(np.exp(rng.uniform(np.log(lo), np.log(hi))) * DAY)
+            m = min(int(np.exp(rng.uniform(np.log(lo), np.log(hi))) * DAY), len(df) // 2)
             i = int(rng.integers(0, len(df) - m))
             if (truth[r.column].iloc[i:i + m] != 0).any():         # one fault at a time per sensor
                 continue
             v = df[r.column].to_numpy(copy=True)
-            new, t = kind(np.nan_to_num(v[i:i + m], nan=1.0), r.offset, rng)
+            new, t = kind(np.nan_to_num(v[i:i + m], nan=1.0), offset, rng)
             ratio = new / np.maximum(v[i:i + m], 0.3)
             df.iloc[i:i + m, df.columns.get_loc(r.column)] = np.where(np.isnan(v[i:i + m]), np.nan, np.round(new, 3))
             truth.iloc[i:i + m, truth.columns.get_loc(r.column)] = t.astype(int)
             sd = r.column + "_SD"
             if sd in df:
                 s = df[sd].to_numpy(copy=True)
-                s[i:i + m] = 0 if kind is stuck else np.where(new <= r.offset, 0, s[i:i + m] * np.clip(ratio, 0, 2))
+                s[i:i + m] = 0 if kind is stuck else np.where(new <= offset, 0, s[i:i + m] * np.clip(ratio, 0, 2))
                 df[sd] = s
             planted.append({"column": r.column, "fault": kind.__name__, "start": df.index[i], "end": df.index[i + m - 1]})
-    return df, sensors, truth.where(df[truth.columns].notna(), -1), planted
+    return df, truth.where(df[truth.columns].notna(), -1), planted
+
+
+def mast(seed: int, skip: tuple = ()) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, list[dict]]:
+    """(data, sensors, truth per reading, list of planted faults) of one made-up mast."""
+    rng = np.random.default_rng(seed)
+    df, sensors = healthy(rng)
+    df, truth, planted = plant(df, sensors, rng, skip)
+    return df, sensors, truth, planted

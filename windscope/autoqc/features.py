@@ -37,6 +37,26 @@ def _roll(s: pd.Series, span, how="median") -> pd.Series:
     return getattr(s.rolling(_steps(s.index, span) + 1, center=True, min_periods=1), how)()
 
 
+def usual_turn(d: pd.Series, span, min_periods: int = 1) -> pd.Series:
+    """Centred rolling median of an angle. A plain median fails near 180, where +179 and -179 are almost the same angle."""
+    if span >= FORTNIGHT:
+        a, n, back = _hourly_angle(d), int(span / HOUR), d.index
+        return _angle_median(a, n, 24).reindex(back, method="ffill")
+    return _angle_median(d, _steps(d.index, span) + 1, min_periods)
+
+
+def _hourly_angle(d):
+    a = np.radians(d)
+    return np.degrees(np.arctan2(np.sin(a).resample("1h").mean(), np.cos(a).resample("1h").mean()))
+
+
+def _angle_median(d, n, min_periods):
+    a = np.radians(d)
+    mean = [f(a).rolling(n, center=True, min_periods=min_periods).mean() for f in (np.sin, np.cos)]
+    mean = np.degrees(np.arctan2(*mean))
+    return turn(mean + turn(d, mean).rolling(n, center=True, min_periods=min_periods).median(), 0)
+
+
 def run_length(s: pd.Series) -> pd.Series:
     """How many records in a row have exactly this value."""
     v = s.dropna()
@@ -77,7 +97,7 @@ class Mast:
         self._expected = {c: self._expect_ws(c) for c in self.ws}
         self.site_ws = _median([self.trusted[c] for c in self.ws], data.index)
         self._expected |= {c: self._expect_wd(c) for c in self.wd}
-        self._day_error = {c: _roll(self._error(c), DAY).abs() for c in self.ws + self.wd}
+        self._day_error = {c: (usual_turn if c in self.wd else _roll)(self._error(c), DAY).abs() for c in self.ws + self.wd}
 
     def _error(self, c) -> pd.Series:
         """How far off the sensor is in useful winds: a fraction for speed, degrees for direction."""
@@ -199,8 +219,8 @@ class Mast:
         exp, n = self._expected[c]
         err = turn(v, exp)
         windy = err.where(self.site_ws > 2.5)
-        f = {"error_deg": err.abs(), "error_deg_3h": _roll(windy, 3 * HOUR).abs(), "error_deg_1d": _roll(windy, DAY).abs(),
-             "error_deg_14d": _roll(windy, FORTNIGHT).abs(), "neighbours": float(n)}
+        f = {"error_deg": err.abs(), "error_deg_3h": usual_turn(windy, 3 * HOUR).abs(), "error_deg_1d": usual_turn(windy, DAY).abs(),
+             "error_deg_14d": usual_turn(windy, FORTNIGHT).abs(), "neighbours": float(n)}
         f["more_wrong_than_others"] = self._blame(c)
         f["scatter_1d"] = _roll(windy.abs(), DAY, "mean")
         f["same_value_run"] = np.log1p(run_length(v)).clip(upper=6)

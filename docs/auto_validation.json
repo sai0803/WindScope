@@ -1,22 +1,22 @@
 {
  "masts": 40,
- "questions_per_mast": 2.2,
+ "questions_per_mast": 1.9,
  "sensors": {
   "Anemometers": {
    "rules_found_pct": 17.3,
-   "auto_found_pct": 91.8,
-   "asked_pct": 3.4,
+   "auto_found_pct": 91.5,
+   "asked_pct": 3.7,
    "rules_healthy_removed_pct": 0.04,
-   "auto_healthy_removed_pct": 0.21,
-   "auto_removed_that_was_faulty_pct": 96.3
+   "auto_healthy_removed_pct": 0.27,
+   "auto_removed_that_was_faulty_pct": 95.3
   },
   "Vanes": {
    "rules_found_pct": 27.5,
-   "auto_found_pct": 38.7,
-   "asked_pct": 28.0,
+   "auto_found_pct": 49.1,
+   "asked_pct": 16.9,
    "rules_healthy_removed_pct": 0.0,
-   "auto_healthy_removed_pct": 0.21,
-   "auto_removed_that_was_faulty_pct": 86.2
+   "auto_healthy_removed_pct": 0.29,
+   "auto_removed_that_was_faulty_pct": 85.4
   }
  },
  "faults": [
@@ -31,22 +31,22 @@
    "fault": "Erratic readings",
    "faulty_readings": 2091,
    "rules_found_pct": 30.3,
-   "auto_found_pct": 97.7,
-   "asked_pct": 1.4
+   "auto_found_pct": 97.5,
+   "asked_pct": 1.3
   },
   {
    "fault": "Signal comes and goes",
    "faulty_readings": 24697,
    "rules_found_pct": 56.2,
-   "auto_found_pct": 97.3,
+   "auto_found_pct": 97.4,
    "asked_pct": 2.4
   },
   {
    "fault": "Cup slows down over weeks",
-   "faulty_readings": 94829,
+   "faulty_readings": 94786,
    "rules_found_pct": 0.0,
-   "auto_found_pct": 93.4,
-   "asked_pct": 4.3
+   "auto_found_pct": 93.1,
+   "asked_pct": 4.6
   },
   {
    "fault": "Single spikes",
@@ -59,8 +59,8 @@
    "fault": "Sudden change in calibration",
    "faulty_readings": 63252,
    "rules_found_pct": 0.1,
-   "auto_found_pct": 84.4,
-   "asked_pct": 3.8
+   "auto_found_pct": 83.9,
+   "asked_pct": 4.2
   },
   {
    "fault": "Stuck on one value (vane)",
@@ -81,14 +81,14 @@
    "faulty_readings": 8062,
    "rules_found_pct": 0.0,
    "auto_found_pct": 54.9,
-   "asked_pct": 35.7
+   "asked_pct": 35.5
   },
   {
    "fault": "Vane turned on its boom",
    "faulty_readings": 24830,
    "rules_found_pct": 0.0,
-   "auto_found_pct": 2.7,
-   "asked_pct": 39.5
+   "auto_found_pct": 21.6,
+   "asked_pct": 19.4
   }
  ]
 }

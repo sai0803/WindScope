@@ -19,13 +19,16 @@ Two tools that take over the slow, manual work on either side of WindPRO. Flow a
 
 ## Accuracy
 
-    Fault model, planted faults on 40 made-up masts    anemometers: 91.8 % of faulty readings removed (rules alone 17.3 %),
-    not used for training                              0.21 % of healthy readings removed
-                                                       vanes: 38.7 % removed, 28.0 % raised as doubtful
-    EYA Excel formulas                                 evaluated in the tests, equal to the Python calculation
+    A public real mast it never saw,           95.4 % of what the engineer removed was found (rules alone 80.3 %),
+    against its engineer's own flags           0.1 % of what the engineer kept was removed
+    Faults planted in that mast's real wind    anemometers: 90.5 % of faulty readings found (rules alone 4.5 %)
+                                               vanes: 99.3 %, healthy readings removed: 0.46 %
+                                               mean speed of a damaged anemometer: 3.3 % off before, 0.2 % after
+    40 made-up masts not used for training     anemometers: 91.5 %, vanes: 49.1 % (many have only one vane)
+    EYA Excel formulas                         evaluated in the tests, equal to the Python calculation
 
-These are planted faults, not real ones. The Accuracy tab measures real accuracy: it compares the automatic result with a mast you cleaned
-yourself. Repeat the planted-fault test with: python -m windscope.autoqc.evaluate
+Most of the engineer's flags are three sensors that failed for months, which is easy. Icing and errors under about 12 % are the weak spots.
+The Accuracy tab measures it on your own masts, by comparing with a file you cleaned. Details: docs/AUTO_VALIDATION.md
 
 ## Run
 

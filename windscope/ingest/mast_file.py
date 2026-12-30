@@ -349,6 +349,7 @@ def _tokens(name: str) -> str:
     s = re.sub(r"\[.*?\]|\(.*?\)", " ", name)
     s = re.sub(r"(?<![A-Za-z])(?:m/s|mps|deg|degc|hpa|mbar|mb|km/h|mph)(?![A-Za-z])", " ", s, flags=re.I)
     s = re.sub(r"([a-z])([A-Z])", r"\1 \2", s)
+    s = re.sub(r"([A-Z])([A-Z][a-z])", r"\1 \2", s)                  # the boom letter in 'Spd80mNStd'
     s = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", " ", s)
     return re.sub(r"[^a-z0-9.]+", " ", s.lower()).strip()
 
@@ -378,6 +379,39 @@ def guess_column(name: str) -> dict:
                      re.sub(rf" (?:{'|'.join(p for _, p in _STAT_WORDS)})\b", "", t))
     label = side.group(1).upper() if side else ""
     return {"kind": kind, "height": h_val, "stat": stat, "label": label}
+
+
+COMPASS = {k: i * 22.5 for i, k in enumerate("N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split())}
+
+
+def _drop_averages(data: pd.DataFrame, sensors: list[Sensor], columns: dict) -> list[str]:
+    """Windographer can add the average of two booms as an extra column. It is not a sensor, and it would vouch for a faulty one."""
+    notes = []
+    speed = [s for s in sensors if s.kind == "WS" and s.height is not None and "Avg" in columns.get(s.channel, {})]
+    for s in speed:
+        same = [data[columns[o.channel]["Avg"]] for o in speed if o is not s and o.height == s.height and o.kind == "WS"]
+        if len(same) < 2:
+            continue
+        own, parts = data[columns[s.channel]["Avg"]], pd.concat(same, axis=1)
+        both = parts.notna().all(axis=1) & own.notna()
+        if both.sum() > 100 and ((own - parts.mean(axis=1)).abs()[both] < 0.011).mean() > 0.98:
+            s.kind_hint = "X"
+            notes.append(f"{columns[s.channel]['Avg']} is the average of the other speeds at {s.height:g} m, so it is not used as a sensor.")
+    return notes
+
+
+def _drop_unused(data: pd.DataFrame, sensors: list[Sensor], columns: dict) -> list[str]:
+    """A logger input with nothing connected: no height was entered and it never measured anything."""
+    notes = []
+    for s in sensors:
+        c = columns.get(s.channel, {}).get("Avg")
+        if s.kind != "WS" or s.height or c is None or c not in data:
+            continue
+        v = data[c].dropna()
+        if len(v) and (v == v.mode().iloc[0]).mean() > 0.99:
+            s.kind_hint = "X"
+            notes.append(f"{c} has no height and never measured anything, so it is treated as an unused input.")
+    return notes
 
 
 def _nrg_columns(cols, sensors: list[Sensor]) -> dict:
@@ -428,6 +462,7 @@ def _generic_columns(cols) -> tuple[list[Sensor], dict]:
             ch = index[key] = len(sensors) + 1
             unit = re.search(r"[\[(]\s*([^\])]+?)\s*[\])]", c)
             sensors.append(Sensor(ch, description=c, height=g["height"], kind_hint=g["kind"], label=g["label"],
+                                  bearing=COMPASS.get(g["label"]) if g["kind"] == "WS" else None,
                                   units=unit.group(1) if unit else ""))
             columns[ch] = {}
         columns[ch][g["stat"]] = c
@@ -470,6 +505,8 @@ def load(source) -> LoggerTable:
     else:
         layout = "column names"
         sensors, columns = _generic_columns(data.columns)
+        notes += _drop_averages(data, sensors, columns)
+    notes += _drop_unused(data, sensors, columns)
     pick = lambda *k: next((site[x] for x in k if site.get(x)), "")
     info = {"name": pick("site description", "site desc", "project", "site location") or Path(name).stem,
             "latitude": _coord(pick("latitude")), "longitude": _coord(pick("longitude")),

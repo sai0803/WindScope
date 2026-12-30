@@ -203,3 +203,31 @@ def test_park_results_on_a_later_sheet_without_coordinates():
     r = park.read(up("r.xlsx", buf.getvalue()))
     assert len(r) == 10 and r["gross_mwh"].iloc[0] == pytest.approx(21543.2)
     assert not park.has_coordinates(r) and len(qa.check_layout(r, rotor_d=170, rated_mw=5.0))
+
+
+def _speeds(n=200):
+    i = np.arange(n)
+    return pd.date_range("2024-01-01", periods=n, freq="10min"), (6 + 2 * np.sin(i / 9)).round(2), (6.4 + 2 * np.sin(i / 9)).round(2)
+
+
+def test_windographer_booms_deviations_and_averages():
+    t, a, b = _speeds()
+    df = pd.DataFrame({"Date/Time": t.strftime("%d/%m/%Y %H:%M"), "Spd80mN": a, "Spd80mNStd": 0.5, "Spd80mNMax": a + 1, "Spd80mS": b, "Spd80mSStd": 0.6,
+                       "Spd80mAvg": (a + b) / 2, "Dir78m": 200.0})
+    m = mf.read(up("x.txt", df.to_csv(sep="\t", index=False)))
+    s = m.sensor_table()
+    ws = s[(s["kind"] == "WS")]
+    assert list(ws["source"]) == ["Spd80mN", "Spd80mS"] and list(ws["bearing_deg"]) == [0, 180]
+    assert any("average of the other speeds" in n for n in m.notes)
+    assert {c + "_SD" for c in ws["column"]} <= set(m.data)
+
+
+def test_unused_logger_input_is_not_a_sensor():
+    t, a, b = _speeds()
+    head = "".join(f"\nChannel #\t{k}\nType\t1\nDescription\tNRG #40C Anem\nHeight\t{h}\nScale Factor\t0.765\nOffset\t0.35\nUnits\tm/s\n"
+                   for k, h in ((1, "80   m"), (2, "60   m"), (15, "0   m")))
+    cols = "Date & Time Stamp\t" + "\t".join(f"CH{k}Avg\tCH{k}SD" for k in (1, 2, 15)) + "\n"
+    rows = "".join(f"{x:%m/%d/%Y %H:%M}\t{p}\t0.5\t{q}\t0.5\t0.35\t0\n" for x, p, q in zip(t, a, b))
+    m = mf.read(up("x.txt", "SDR Version\t7\n" + head + "\n" + cols + rows))
+    assert list(m.sensor_table().query("kind == 'WS'")["channel"]) == [1, 2]
+    assert any("unused input" in n for n in m.notes)

@@ -19,13 +19,14 @@ import numpy as np
 import pandas as pd
 
 from .. import qc
-from .features import turn
+from .features import turn, usual_turn
 from .model import predict
 
 SURE, LIKELY, POSSIBLE = 0.90, 0.50, 0.35       # probability of a fault; how they were chosen is in docs/AUTO_VALIDATION.md
 VANE_SURE = 0.95                                # two vanes rarely show which of them is wrong, so be stricter
 DOUBT_HOURS = 24.0                              # shorter doubts are settled by the model alone
 VANES_APART = 15.0                              # degrees between two vanes, on top of their usual difference
+SHADOW_CLEAR = 1.3                              # one vane must fit the anemometers this much worse to be called the wrong one
 DAY = pd.Timedelta("1D")
 CAUSES = {"no_signal": "no signal", "comes_and_goes": "signal comes and goes", "stuck": "stuck on one value",
           "impossible": "impossible values", "spikes": "short spikes", "low": "reads too low", "high": "reads too high", "erratic": "erratic",
@@ -92,6 +93,7 @@ class Validation:
         for c in raw.columns:
             if not c.endswith("_SD"):
                 self._removed[c] = self._judge(c)
+        self._shadow_says: dict[str, pd.Index] = {}                 # periods where the anemometers show which vane is wrong
         self._vanes()
         for c in self._removed:
             self._describe(c)
@@ -128,11 +130,12 @@ class Validation:
         """The vane follows the wind smoothly but points somewhere else, unlike a stuck or jumping vane."""
         n = round(24 / self.step_h)
         d = turn(self.raw[c], self.mast.expected(c)).where(self.mast.site_ws > 2.5)
-        level = d.rolling(n, center=True, min_periods=12).median()
-        return (level.abs() > VANES_APART) & ((d - level).abs().rolling(n, center=True, min_periods=12).mean() < VANES_APART) & ~self._rule(c)
+        level = usual_turn(d, DAY, 12)
+        return (level.abs() > VANES_APART) & (turn(d, level).abs().rolling(n, center=True, min_periods=12).mean() < VANES_APART) & ~self._rule(c)
 
     def _vanes(self):
-        """Two vanes that disagree for a day or more: one is wrong, but the pair alone cannot say which. Ask about the likelier."""
+        """Two vanes that disagree for a day or more: one is wrong, but the pair alone cannot say which. The
+        anemometers often can (_misfit); if not, ask about the likelier."""
         wd = self.mast.wd
         for i, a in enumerate(wd):
             for b in wd[i + 1:]:
@@ -140,15 +143,38 @@ class Validation:
                 usual = d.median()
                 if pd.isna(usual):
                     continue
-                apart = turn(d, usual).rolling(round(24 / self.step_h), center=True, min_periods=12).median().abs() > VANES_APART
+                apart = usual_turn(turn(d, usual), DAY, 12).abs() > VANES_APART
                 apart &= ~self._removed[a] & ~self._removed[b]
                 for run in _runs(apart, 3 * DAY):
                     if len(run) * self.step_h < DOUBT_HOURS:
                         continue
                     pa, pb = self.probability[a].loc[run].mean(), self.probability[b].loc[run].mean()
-                    worse, other = (a, b) if pa >= pb else (b, a)
-                    self._maybe[worse].loc[run] = True
+                    ea, eb = self._misfit(a, run), self._misfit(b, run)
+                    seen = ea is not None and eb is not None and max(ea, eb) > SHADOW_CLEAR * min(ea, eb)
+                    worse, other = (a, b) if (ea > eb if seen else pa >= pb) else (b, a)
+                    self._maybe[worse].loc[run] = not seen
                     self._maybe[other].loc[run] = False
+                    if seen:                                       # no question needed
+                        self._removed[worse].loc[run] = True
+                        self._shadow_says[worse] = self._shadow_says.get(worse, pd.DatetimeIndex([])).union(run)
+
+    def _misfit(self, vane, run) -> float | None:
+        """Does this vane still fit the anemometers? The mast shades each boom from one direction, so the ratio of two booms
+        depends on the direction. Learn that from the rest of the record; a vane that turned no longer predicts the ratio."""
+        m, errors = self.mast, []
+        sector = (self.raw[vane] // 10).where(m.site_ws > 4)
+        usual = pd.Series(True, index=sector.index)
+        usual.loc[run] = False
+        usual &= ~self._removed[vane]
+        for i, a in enumerate(m.ws):
+            for b in m.ws[i + 1:]:
+                q = np.log(m.trusted[a].where(~self._removed[a]) / m.trusted[b].where(~self._removed[b])).where(m.site_ws > 4)
+                g = q[usual].groupby(sector[usual])
+                curve = g.median()[g.count() > 30]
+                e = (q.loc[run] - sector.loc[run].map(curve)).abs()
+                if e.notna().sum() > 60 and curve.std() > 0.01:
+                    errors.append(e.median())
+        return float(np.mean(errors)) if errors else None
 
     # ---------------------------------------------------------------- explaining
     def _describe(self, c):
@@ -233,8 +259,11 @@ class Validation:
         ev = self._evidence(c, m)
         if share is not None:
             ev["pct_of_readings_already_removed_in_this_span"] = _num(share * 100, 0)
+        reason = _reason(cause, ev)
+        if cause == "direction" and len(t.intersection(self._shadow_says.get(c, pd.DatetimeIndex([])))) > len(t) / 2:
+            reason += " The anemometers, which the mast shades from known directions, agree with the other vane."
         by_rule = (self._rule(c) & m).sum() / m.sum() >= 0.5
-        self.periods.append(Period(0, c, t[0], t[-1] + (m.index[1] - m.index[0]), float(m.sum() * self.step_h), cause, _reason(cause, ev), ev,
+        self.periods.append(Period(0, c, t[0], t[-1] + (m.index[1] - m.index[0]), float(m.sum() * self.step_h), cause, reason, ev,
                                    doubtful, remove, "suggestion" if doubtful else "rules" if by_rule else "model", mask=m))
 
     # ---------------------------------------------------------------- results
